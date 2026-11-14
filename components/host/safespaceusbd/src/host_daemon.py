@@ -57,8 +57,7 @@ def check_system_deps():
         "qemu-img": "qemu-utils",
         "wget": "wget",
         "virsh": "virsh",
-        "yad": "yad",
-        "xterm": "xterm"
+        "yad": "yad"
     }
 
     for tool, package in tools.items():
@@ -68,9 +67,11 @@ def check_system_deps():
     if missing:
         print("USBeSafe startup check:\n")
         print(f"Missing system packages detected: {missing}\n")
+        print("To install on Fedora, run:")
+        print("  sudo dnf install -y qemu-system-x86-core qemu-img libvirt-client qemu-kvm wget curl yad\n")
         print("To install on Debian/Ubuntu, run:")
         print("  sudo apt-get update")
-        print("  sudo apt-get install -y qemu-system-x86 qemu-utils libvirt-clients qemu-kvm wget curl yad xterm\n")
+        print("  sudo apt-get install -y qemu-system-x86 qemu-utils libvirt-clients qemu-kvm wget curl yad\n")
         print("Then re-run the daemon.\n")
         return False
 
@@ -207,14 +208,14 @@ def create_overlay():
 def start_vm(vid, pid, kvm_available=True):
     """
     PRODUCTION VM:
-    - headless
+    - GTK GUI display to observe VM console / HID live keystrokes
     - overlay as root disk
     - virtio-serial port for communication
     - QMP for control
-    - pass through the real USB stick
+    - pass through the real USB device
     """
 
-    print("[INFO] Starting scanning VM")
+    print("[INFO] Starting scanning VM with live display")
 
     # Remove old sockets
     for s in (QMP_SOCKET, VIRTIO_SOCKET):
@@ -228,10 +229,8 @@ def start_vm(vid, pid, kvm_available=True):
 
             "-drive", f"file={OVERLAY_IMAGE},format=qcow2",
 
-            "-nographic",
+            "-display", "gtk",
 
-            # QEMU won’t bind to your TTY. good for debugging /remove to get access to VM
-            # "-serial", "none",
             # --- Disable network access ---
             "-nic", "none",
             # --- Virtio communication channel ---
@@ -253,13 +252,10 @@ def start_vm(vid, pid, kvm_available=True):
         else:
             print("[WARNING] KVM not available, using software emulation (slower)")
 
-        terminal_cmd = ["xterm", "-title", "VM Output", "-e"]
-        final_cmd = terminal_cmd + qemu_cmd
-
-        print("[INFO] Launching QEMU in new terminal:")
+        print("[INFO] Launching QEMU with GTK live display:")
         print(" ".join(qemu_cmd))
 
-        vm_process = subprocess.Popen(final_cmd)
+        vm_process = subprocess.Popen(qemu_cmd)
 
         print(f"[+] VM started (PID: {vm_process.pid})")
 
@@ -570,10 +566,10 @@ def handle_add_usb():
             status_window.start()
             status_window.update("Building VM configuration...")
             try:
-                status_window.update("Preparing VM overlay and starting headless VM...")
+                status_window.update("Preparing VM overlay and starting VM with live display...")
 
-                # --- Full Script 3 Logic (overlay + virtio + QMP) ---
-                run_prod_scan(vid, pid, status_window, device, device_hash_for_whitelisting)
+                # --- Full Scan & HID Inspection Logic ---
+                run_prod_scan(vid, pid, status_window, device, device_hash_for_whitelisting, device_info)
 
             except Exception as e:
                 status_window.update(f"Error: {str(e)}")
@@ -587,19 +583,17 @@ def handle_add_usb():
 #                       USB LOGIC
 # ============================================================
 
-def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str):
+def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str, device_info: dict = None):
     """
-    Runs the ENTIRE Script 3 logic:
+    Runs VM with HID live inspection:
     - Overlay creation
-    - Start VM
-    - virtio messaging
-    - OK / FAIL handling
-    - Wait for copy_done
-    - Shutdown
-    - Cleanup
+    - Start VM with live GTK display
+    - Virtio messaging
+    - Live HID inspection (inspect keystrokes safely)
+    - User decision (Authorize on host or Eject)
+    - Shutdown & Cleanup
     """
 
-    # THEY ARE USED !!!!!!
     global CURRENT_VM
     result = ""
     is_mass_storage = None
@@ -612,22 +606,44 @@ def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str):
     try:
         status_window.update("Creating VM overlay...")
         create_overlay()
-        status_window.update("Starting VM...")
+        status_window.update("Starting VM with live display...")
         vm = start_vm(vid, pid, kvm_available)
         CURRENT_VM = vm
 
         status_window.update("Waiting for VM response...")
         message = wait_for_virtio(vm, timeout).strip()
-        if message.startswith("BAD_USB_CHECK"):
-            status_window.update("Performing Bad USB checks...")
-            message = bad_usb_check(message, vm, timeout)
+
+        # Handle HID Live Inspector
+        if message == "HID_INSPECTOR_READY" or message.startswith("BAD_USB_CHECK") or message == "ok,False":
+            status_window.update("HID Live-Inspektion aktiv im VM-Fenster...")
+            time.sleep(1)
+            status_window.close()
+
+            info = device_info or {"vid": vid, "pid": pid, "vendor_name": "USB", "product_name": "Device"}
+            should_authorize = popup.show_hid_inspection_popup(info)
+
+            if should_authorize:
+                print("[INFO] User approved device. Adding to whitelist and authorizing on host...")
+                kill_vm_and_cleanup_overlay(vm, usb_device)
+                manage_usb_ids.add_to_whitelist_file(device_hash)
+                authorize_and_trigger_usb_probe(usb_device)
+                print("[OK] Device authorized and available on host.")
+            else:
+                print("[INFO] User declined device or closed inspection. Ejecting USB device...")
+                kill_vm_and_cleanup_overlay(vm, usb_device)
+                eject_usb_device(usb_device.sys_path)
+            return
 
         status_window.update("Processing scan results...")
 
-        result, is_mass_storage = message.split(',')
+        if "," in message:
+            result, is_mass_storage = message.split(',', 1)
+        else:
+            result = message
+            is_mass_storage = "False"
 
     except Exception as e:
-        print(f"[ERROR] Exception during VM creation {e}")
+        print(f"[ERROR] Exception during VM creation: {e}")
         kill_vm_and_cleanup_overlay(vm, usb_device)
         eject_usb_device(usb_device.sys_path)
         status_window.update("An exception occurred during scan. Closing application...")
@@ -636,11 +652,10 @@ def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str):
         return
 
     finally:
-        # set usb device in any case to 0
         time.sleep(1)
 
     if result == "fail":
-        status_window.update("Scan FAILED, malware detected! Ejecting usb device...")
+        status_window.update("Scan FAILED! Ejecting usb device...")
         kill_vm_and_cleanup_overlay(vm, usb_device)
         eject_usb_device(usb_device.sys_path)
         time.sleep(3)
@@ -648,8 +663,6 @@ def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str):
         return
 
     if result == "ok":
-
-        # usb device is safe. Register it on the whitelist if it is NOT a mass storage device
         if is_mass_storage == "False":
             print("[Info] Device will be added to whitelist...")
             status_window.update("Device is safe! Shutting down VM...")

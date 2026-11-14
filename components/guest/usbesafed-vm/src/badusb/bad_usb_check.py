@@ -1,5 +1,4 @@
-import random
-import time
+import sys
 from select import select
 
 import evdev
@@ -8,125 +7,107 @@ from evdev.ecodes import *
 
 import host_communication
 
-RELEVANT_KEYBOARD_KEYS = [KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_J, KEY_L, KEY_M, KEY_N,
-                          KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
-                          KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
-                          KEY_ENTER, KEY_ESC, KEY_BACKSPACE, KEY_SPACE, KEY_LEFTCTRL, KEY_LEFTALT, KEY_RIGHTCTRL,
-                          KEY_RIGHTALT, KEY_LEFTMETA, KEY_RIGHTMETA, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_TAB, KEY_DOT,
-                          KEY_COMMA, KEY_SEMICOLON, KEY_SLASH, KEY_BACKSLASH]
+# Keyboard key code to character mappings
+KEY_MAP_LOWER = {
+    KEY_A: 'a', KEY_B: 'b', KEY_C: 'c', KEY_D: 'd', KEY_E: 'e',
+    KEY_F: 'f', KEY_G: 'g', KEY_H: 'h', KEY_I: 'i', KEY_J: 'j',
+    KEY_K: 'k', KEY_L: 'l', KEY_M: 'm', KEY_N: 'n', KEY_O: 'o',
+    KEY_P: 'p', KEY_Q: 'q', KEY_R: 'r', KEY_S: 's', KEY_T: 't',
+    KEY_U: 'u', KEY_V: 'v', KEY_W: 'w', KEY_X: 'x', KEY_Y: 'y', KEY_Z: 'z',
+    KEY_1: '1', KEY_2: '2', KEY_3: '3', KEY_4: '4', KEY_5: '5',
+    KEY_6: '6', KEY_7: '7', KEY_8: '8', KEY_9: '9', KEY_0: '0',
+    KEY_MINUS: '-', KEY_EQUAL: '=', KEY_LEFTBRACE: '[', KEY_RIGHTBRACE: ']',
+    KEY_SEMICOLON: ';', KEY_APOSTROPHE: "'", KEY_GRAVE: '`', KEY_BACKSLASH: '\\',
+    KEY_COMMA: ',', KEY_DOT: '.', KEY_SLASH: '/', KEY_SPACE: ' '
+}
 
-BAD_USB_CHECK_GREEN = "BAD_USB_CHECK_GREEN"
-BAD_USB_CHECK_RED = "BAD_USB_CHECK_RED"
+KEY_MAP_UPPER = {
+    KEY_A: 'A', KEY_B: 'B', KEY_C: 'C', KEY_D: 'D', KEY_E: 'E',
+    KEY_F: 'F', KEY_G: 'G', KEY_H: 'H', KEY_I: 'I', KEY_J: 'J',
+    KEY_K: 'K', KEY_L: 'L', KEY_M: 'M', KEY_N: 'N', KEY_O: 'O',
+    KEY_P: 'P', KEY_Q: 'Q', KEY_R: 'R', KEY_S: 'S', KEY_T: 'T',
+    KEY_U: 'U', KEY_V: 'V', KEY_W: 'W', KEY_X: 'X', KEY_Y: 'Y', KEY_Z: 'Z',
+    KEY_1: '!', KEY_2: '@', KEY_3: '#', KEY_4: '$', KEY_5: '%',
+    KEY_6: '^', KEY_7: '&', KEY_8: '*', KEY_9: '(', KEY_0: ')',
+    KEY_MINUS: '_', KEY_EQUAL: '+', KEY_LEFTBRACE: '{', KEY_RIGHTBRACE: '}',
+    KEY_SEMICOLON: ':', KEY_APOSTROPHE: '"', KEY_GRAVE: '~', KEY_BACKSLASH: '|',
+    KEY_COMMA: '<', KEY_DOT: '>', KEY_SLASH: '?', KEY_SPACE: ' '
+}
+
+SPECIAL_KEYS = {
+    KEY_ENTER: '\n',
+    KEY_TAB: ' [TAB] ',
+    KEY_BACKSPACE: ' [BACKSPACE] ',
+    KEY_ESC: ' [ESC] ',
+    KEY_UP: ' [UP] ',
+    KEY_DOWN: ' [DOWN] ',
+    KEY_LEFT: ' [LEFT] ',
+    KEY_RIGHT: ' [RIGHT] ',
+    KEY_DELETE: ' [DEL] ',
+    KEY_INSERT: ' [INS] ',
+    KEY_HOME: ' [HOME] ',
+    KEY_END: ' [END] ',
+    KEY_PAGEUP: ' [PAGEUP] ',
+    KEY_PAGEDOWN: ' [PAGEDOWN] ',
+    KEY_CAPSLOCK: ' [CAPS] '
+}
+
+RELEVANT_KEYBOARD_KEYS = list(KEY_MAP_LOWER.keys()) + [
+    KEY_ENTER, KEY_ESC, KEY_BACKSPACE, KEY_SPACE, KEY_LEFTCTRL, KEY_LEFTALT,
+    KEY_RIGHTCTRL, KEY_RIGHTALT, KEY_LEFTMETA, KEY_RIGHTMETA, KEY_LEFTSHIFT, KEY_RIGHTSHIFT
+]
 
 
-def start_red_light_green_light(vid: str, pid: str) -> bool:
+_SCREEN_HANDLE = None
+
+
+def get_screen_handle():
     """
-    Starts a Challenge-Response red light green light game,
-    if the requested device supports keyboard capabilities (like KEY_A, KEY_LEFTCTRL, etc.).
-    :param vid: VendorID of the device
-    :param pid: ProductID of the device
-    :return: True, if BadUSB Checks are OK. False if not.
+    Returns an open file handle to exactly one active screen terminal
+    (prefers /dev/tty1 for the primary QEMU display).
     """
-    print("[INFO] Preparing red-light green-light BadUSB-Check")
-    devices: list[InputDevice] = get_ev_key_input_devices(vid, pid)
+    global _SCREEN_HANDLE
+    if _SCREEN_HANDLE is not None:
+        return _SCREEN_HANDLE
 
-    if len(devices) == 0:
-        print(f"[INFO] Device does not report keyboard capabilities. Does not have to be BadUSB-checked.")
-        return True
+    for tty_path in ("/dev/tty1", "/dev/console"):
+        try:
+            _SCREEN_HANDLE = open(tty_path, "a")
+            return _SCREEN_HANDLE
+        except Exception:
+            pass
 
-    print(f"[INFO] Device reports keyboard capabilities. Has to be BadUSB-checked.")
-
-    is_first_round = True
-    for i in range(1, 4):  # 3 rounds
-        print(f"[INFO] Starting round {i}/3...")
-
-        # GREEN PHASE
-        duration = random.uniform(2.0, 3.0)
-        if is_first_round:
-            # extra time in first round so user can prepare
-            duration = 15
-            is_first_round = False
-        print(f"[INFO] Green phase is {duration} seconds. One input has to be sent.")
-
-        flush_input(devices)
-        host_communication.send_to_host(BAD_USB_CHECK_GREEN)
-        input_detected = wait_for_input(devices, duration)
-
-        if not input_detected:
-            print(f"[INFO] No input received during green phase ({duration} s). BadUSB-Check failed.")
-            return False
-        elif input_detected:
-            print("[INFO] Received input during green phase.")
-
-        # RED PHASE
-        duration = random.uniform(3.0, 20.0)
-        print(f"[INFO] Red phase is {duration} seconds. No input must be sent.")
-
-        time.sleep(0.5)
-        flush_input(devices)
-        host_communication.send_to_host(BAD_USB_CHECK_RED)
-        illegal_input = wait_for_input(devices, duration)
-
-        if illegal_input:
-            print(f"[INFO] Received input during red phase ({duration} s). BadUSB-Check failed.")
-            return False
-        elif not illegal_input:
-            print(f"[INFO] Did not receive any input during red phase ({duration} s). Phase passed.")
-
-    print(f"Device {vid} {pid} has passed the BadUSB Checks.")
-    return True
+    _SCREEN_HANDLE = sys.stdout
+    return _SCREEN_HANDLE
 
 
-def wait_for_input(devices: list[InputDevice], duration_seconds: float):
+def print_to_screens(text: str, newline: bool = True):
     """
-    Waits max. duration_seconds seconds for input. Returns earlier if input was received.
-    :param devices: List of InputDevices to listen to
-    :param duration_seconds: duration of secs to listen to
-    Return: True, if input was received during the time. False if not.
+    Prints output to stdout (logging) and exactly once to the VM screen.
+    Avoids duplicate printing caused by writing to both /dev/tty1 and /dev/console.
     """
-    start_time = time.time()
-    fd_to_devices = {dev.fd: dev for dev in devices}
+    if newline:
+        text += "\n"
 
-    while (time.time() - start_time) < duration_seconds:
-        remaining_time = duration_seconds - (time.time() - start_time)
-        if remaining_time <= 0:
-            break
+    # Log to stdout (e.g. orchestrator log file)
+    sys.stdout.write(text)
+    sys.stdout.flush()
 
-        r, _, _ = select(fd_to_devices.keys(), [], [], remaining_time)
-
-        for fd in r:
-            for event in fd_to_devices[fd].read():
-                if event.type == EV_KEY:
-                    return True
-
-    return False
-
-
-def flush_input(devices: list[InputDevice]):
-    """
-    Reads all the remaining data. Works like a "flush"
-    """
-    fd_to_devices = {dev.fd: dev for dev in devices}
-    while True:
-        r, _, _ = select(fd_to_devices.keys(), [], [], 0.0)  # 0.0 means dont wait
-
-        if not r:
-            break  # empty
-
-        for fd in r:
-            try:
-                list(fd_to_devices[fd].read())
-            except OSError:
-                pass
+    # Write once to the screen terminal if stdout is redirected
+    handle = get_screen_handle()
+    if handle is not sys.stdout:
+        try:
+            handle.write(text)
+            handle.flush()
+        except Exception:
+            pass
 
 
 def get_ev_key_input_devices(vid: str, pid: str) -> list[InputDevice]:
     """
-    Returns real keyboard devices. Checks if the device supports any of the listed typical keyboard keys.
-    If yes, it has to be checked. If no, it has not to be checked.
-    An empty list means that it has not to be checked
+    Returns keyboard devices matching the passed VID/PID.
     """
-    print(f"[INFO] Checking if device {vid}:{pid} reports Keyboard Input capabilities...")
+    print_to_screens(f"[*] Checking for keyboard capabilities on device {vid}:{pid}...")
     devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
 
     vid_int = int(vid, 16)
@@ -134,19 +115,163 @@ def get_ev_key_input_devices(vid: str, pid: str) -> list[InputDevice]:
 
     key_input_devices: list[InputDevice] = []
 
-    has_keyboard_capabilities = False  # has the device with vid and pid combination keyboard caps?
     for device in devices:
-        # find device matching the VID and PID
         if device.info.vendor == vid_int and device.info.product == pid_int:
-            # if device can press buttons
             if EV_KEY in device.capabilities():
-                key_input_devices.append(device)
-                # check if the device supports any of the relevant keyboard keys
-                if any(key in set(device.capabilities()[EV_KEY]) for key in RELEVANT_KEYBOARD_KEYS):
-                    print(f"[INFO] Device reports keyboard capabilities: {device}")
-                    has_keyboard_capabilities = True
-
-    if not has_keyboard_capabilities:
-        return []
+                caps = set(device.capabilities()[EV_KEY])
+                if any(key in caps for key in RELEVANT_KEYBOARD_KEYS):
+                    print_to_screens(f"[+] Found keyboard input device: {device.name} ({device.path})")
+                    key_input_devices.append(device)
 
     return key_input_devices
+
+
+def start_hid_inspector(vid: str, pid: str) -> bool:
+    """
+    Intercepts and displays all keystrokes from the specified HID device.
+    Keystrokes are grabbed exclusively so they are NOT executed inside the VM shell.
+    """
+    devices: list[InputDevice] = get_ev_key_input_devices(vid, pid)
+
+    if not devices:
+        print_to_screens("[!] No keyboard capabilities found for this device.")
+        return True
+
+    # Grab devices to protect VM shell from command execution
+    grabbed_devices = []
+    for dev in devices:
+        try:
+            dev.grab()
+            grabbed_devices.append(dev)
+            print_to_screens(f"[+] Device {dev.path} grabbed exclusively (shell execution blocked).")
+        except Exception as e:
+            print_to_screens(f"[!] Warning: Could not grab {dev.path}: {e}")
+
+    # Display clean inspection banner
+    banner = (
+        "\n"
+        "\033[1;36m============================================================\033[0m\n"
+        "\033[1;32m         USBeSafe - Secure HID Inspection Console          \033[0m\n"
+        "\033[1;36m============================================================\033[0m\n"
+        f" Target Device  : VID={vid} PID={pid}\n"
+        f" Protection     : Active (Keystrokes are safely intercepted)\n"
+        f" Status         : Ready! Type on the device to inspect input.\n"
+        "\033[1;36m------------------------------------------------------------\033[0m\n"
+        "\033[1;33m[LIVE KEYSTROKE LOG]:\033[0m\n"
+    )
+    print_to_screens(banner, newline=False)
+
+    # Inform the host that inspector is running
+    host_communication.send_to_host("HID_INSPECTOR_READY")
+
+    shift_pressed = False
+    ctrl_pressed = False
+    alt_pressed = False
+    meta_pressed = False
+    current_line = []
+    last_key_press = {}
+
+    fd_to_dev = {dev.fd: dev for dev in grabbed_devices}
+
+    # Infinite inspection loop - protected against any exceptions
+    while True:
+        try:
+            r, _, _ = select(fd_to_dev.keys(), [], [], 0.5)
+
+            for fd in r:
+                dev = fd_to_dev[fd]
+                try:
+                    events = list(dev.read())
+                except (OSError, IOError):
+                    # Buffer overflow or temporary bus issue -> flush and continue
+                    continue
+
+                for event in events:
+                    if event.type != EV_KEY:
+                        continue
+
+                    key_code = event.code
+                    is_down = (event.value == 1)
+                    is_up = (event.value == 0)
+
+                    # Modifier tracking
+                    if key_code in (KEY_LEFTSHIFT, KEY_RIGHTSHIFT):
+                        shift_pressed = is_down
+                        continue
+                    elif key_code in (KEY_LEFTCTRL, KEY_RIGHTCTRL):
+                        ctrl_pressed = is_down
+                        continue
+                    elif key_code in (KEY_LEFTALT, KEY_RIGHTALT):
+                        alt_pressed = is_down
+                        continue
+                    elif key_code in (KEY_LEFTMETA, KEY_RIGHTMETA):
+                        meta_pressed = is_down
+                        continue
+
+                    # Only process key down events for typing
+                    if not is_down:
+                        continue
+
+                    # Deduplication: Ignore identical keydown events within 50ms
+                    now = time.time()
+                    if key_code in last_key_press and (now - last_key_press[key_code]) < 0.05:
+                        continue
+                    last_key_press[key_code] = now
+
+                    # Check for combo modifiers (e.g. CTRL+ALT+T, WIN+R)
+                    modifiers = []
+                    if ctrl_pressed:
+                        modifiers.append("CTRL")
+                    if alt_pressed:
+                        modifiers.append("ALT")
+                    if meta_pressed:
+                        modifiers.append("WIN")
+
+                    if modifiers:
+                        key_name = evdev.ecodes.KEY.get(key_code, f"CODE_{key_code}").replace("KEY_", "")
+                        combo_str = f" [{' + '.join(modifiers)} + {key_name}] "
+                        print_to_screens(f"\033[1;31m{combo_str}\033[0m", newline=False)
+                        current_line.append(combo_str)
+                        continue
+
+                    # Special keys
+                    if key_code in SPECIAL_KEYS:
+                        char = SPECIAL_KEYS[key_code]
+                        if char == '\n':
+                            print_to_screens("\n", newline=False)
+                            full_line = "".join(current_line)
+                            try:
+                                host_communication.send_to_host(f"HID_INPUT:{full_line}")
+                            except Exception:
+                                pass
+                            current_line = []
+                        else:
+                            print_to_screens(f"\033[1;35m{char}\033[0m", newline=False)
+                            current_line.append(char)
+                        continue
+
+                    # Normal character
+                    char_map = KEY_MAP_UPPER if shift_pressed else KEY_MAP_LOWER
+                    char = char_map.get(key_code)
+
+                    if char:
+                        print_to_screens(f"\033[1;37m{char}\033[0m", newline=False)
+                        current_line.append(char)
+                    else:
+                        key_name = evdev.ecodes.KEY.get(key_code, f"CODE_{key_code}")
+                        raw_tag = f" [{key_name}] "
+                        print_to_screens(f"\033[0;33m{raw_tag}\033[0m", newline=False)
+                        current_line.append(raw_tag)
+
+        except (KeyboardInterrupt, SystemExit):
+            break
+        except Exception:
+            # Catch-all: Never crash the inspector loop!
+            time.sleep(0.05)
+
+    return True
+
+
+# Backward compatibility
+def start_red_light_green_light(vid: str, pid: str) -> bool:
+    return start_hid_inspector(vid, pid)

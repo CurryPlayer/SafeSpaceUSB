@@ -31,6 +31,57 @@ import threading
 POPUP_TIMEOUT = 30  # Auto-accept after 30 seconds
 
 
+def show_hid_inspection_popup(device_info):
+    """
+    Shows a control popup while the VM is actively inspecting the HID device.
+    Keeps running until the user decides to stop inspection.
+    Returns:
+        True: Authorize device on host.
+        False: Eject / do not authorize device on host.
+    """
+    vid = device_info.get('vid', 'Unknown')
+    pid = device_info.get('pid', 'Unknown')
+    vendor_name = device_info.get('vendor_name', 'Unknown')
+    product_name = device_info.get('product_name', 'Unknown')
+
+    message = (
+        "<b>HID-Geräteinspektion aktiv in der virtuellen Maschine!</b>\n\n"
+        f"<b>Gerät:</b> {vendor_name} - {product_name}\n"
+        f"<b>VID / PID:</b> {vid}:{pid}\n\n"
+        "Im VM-Fenster siehst du live alle Tastenanschläge des Geräts.\n"
+        "Die Tastenanschläge sind sicher in der VM isoliert.\n\n"
+        "Was möchtest du tun?\n"
+    )
+
+    try:
+        result = subprocess.run(
+            [
+                "yad",
+                "--question",
+                "--title=USBeSafe - HID Live-Inspektion",
+                "--text=" + message,
+                "--width=520",
+                "--center",
+                "--on-top",
+                "--buttons-layout=center",
+                "--button=Analyse beenden und auswerfen:1",
+                "--button=Gerät auf Host freigeben:0",
+            ],
+            capture_output=True
+        )
+
+        if result.returncode == 0:
+            print("[INFO] User chose to authorize device on host.")
+            return True
+        else:
+            print("[INFO] User chose to eject/close inspection.")
+            return False
+
+    except Exception as e:
+        print(f"⚠️ Error showing HID inspection popup: {e}")
+        return False
+
+
 def show_delete_vusb_popup(mount_path):
     """
     Shows a popup asking if the temporary vUSB image should be deleted.

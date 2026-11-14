@@ -52,8 +52,7 @@ def start_installation_vm():
         "-boot", "d",
         "-net", "nic",
         "-net", "user",
-        "-vnc", ":2",
-        "-display", "sdl",
+        "-display", "gtk",
     ]
     print("[INFO] VM mit Installations-ISO gestartet.")
     subprocess.run(cmd)
