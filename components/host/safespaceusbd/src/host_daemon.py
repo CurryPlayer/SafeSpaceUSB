@@ -14,7 +14,7 @@ import pyudev
 from pyudev import Monitor, Context
 
 import popup
-from vusb import VirtualUSBStick
+from vusb import VirtualUSBStick, QMPClient
 from popup import show_delete_vusb_popup, StatusWindow, BadUsbCheckWindow
 import manage_usb_ids
 import check_and_load_bad_usb_config
@@ -241,9 +241,8 @@ def start_vm(vid, pid, kvm_available=True):
             # --- QMP channel ---
             "-qmp", f"unix:{QMP_SOCKET},server,nowait",
             "-usb",  # Enable USB
-            # --- USB passthrough (real hardware) ---
-            "-device", "qemu-xhci,id=xhci",
-            "-device", f"driver=usb-host,bus=xhci.0,vendorid=0x{vid},productid=0x{pid}"
+            # --- USB controller (device will be hotplugged via QMP once VM is ready) ---
+            "-device", "qemu-xhci,id=xhci"
         ]
 
         if kvm_available:
@@ -311,6 +310,52 @@ def wait_for_virtio(vm, timeout=600):
             raise Exception(f"Socket communication error: {e}")
 
 
+def wait_for_virtio_handshake(vm, vid, pid, status_window, timeout=600):
+    """
+    Keeps a single VirtIO socket connection open during VM boot,
+    hotplugs the USB device upon receiving VM_READY, and waits for HID_INSPECTOR_READY.
+    """
+    print("[INFO] Waiting for VM handshake via VirtIO…")
+    start_time = time.time()
+
+    while not os.path.exists(VIRTIO_SOCKET):
+        if vm.poll() is not None:
+            raise Exception(f"VM died while booting (Exit Code: {vm.returncode})")
+        if time.time() - start_time > timeout:
+            raise Exception("Timeout waiting for Virtio Socket creation")
+        time.sleep(0.1)
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(VIRTIO_SOCKET)
+        s.setblocking(False)
+        buffer = ""
+
+        while True:
+            if vm.poll() is not None:
+                raise Exception(f"VM crashed unexpectedly during communication (Code: {vm.returncode})")
+            if time.time() - start_time > timeout:
+                raise Exception("Timeout waiting for response from VM")
+
+            ready_to_read, _, _ = select.select([s], [], [], 0.2)
+            if ready_to_read:
+                chunk = s.recv(1024).decode(errors="replace")
+                if not chunk:
+                    raise Exception("Connection closed by VM")
+                buffer += chunk
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    msg = line.strip()
+                    if not msg:
+                        continue
+                    print(f"[VM → HOST] {msg}")
+                    if msg == "VM_READY":
+                        status_window.update("VM ready! Attaching USB device safely...")
+                        attach_usb_host_via_qmp(vid, pid)
+                        status_window.update("Waiting for HID Inspector...")
+                    else:
+                        return msg
+
+
 # ============================================================
 #                      QMP CONTROL
 # ============================================================
@@ -326,6 +371,25 @@ def qmp_send(cmd):
     except Exception as e:
         print(f"Socket communication error: {e}")
         return None
+
+
+def attach_usb_host_via_qmp(vid: str, pid: str):
+    """Dynamically attaches the real USB device to the running VM via QMP."""
+    print(f"[INFO] Hotplugging USB device {vid}:{pid} into running VM via QMP...")
+    qmp = QMPClient(QMP_SOCKET)
+    qmp.connect()
+    try:
+        qmp.execute(
+            "device_add",
+            driver="usb-host",
+            bus="xhci.0",
+            id="target_usb",
+            vendorid=int(vid, 16),
+            productid=int(pid, 16),
+        )
+        print(f"[+] USB device {vid}:{pid} attached to VM.")
+    finally:
+        qmp.disconnect()
 
 
 def kill_vm(vm):
@@ -610,8 +674,8 @@ def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str, device_
         vm = start_vm(vid, pid, kvm_available)
         CURRENT_VM = vm
 
-        status_window.update("Waiting for VM response...")
-        message = wait_for_virtio(vm, timeout).strip()
+        status_window.update("Waiting for VM to finish booting...")
+        message = wait_for_virtio_handshake(vm, vid, pid, status_window, timeout).strip()
 
         # Handle HID Live Inspector
         if message == "HID_INSPECTOR_READY" or message.startswith("BAD_USB_CHECK") or message == "ok,False":

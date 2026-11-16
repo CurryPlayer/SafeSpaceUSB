@@ -1,4 +1,5 @@
 import sys
+import time
 from select import select
 
 import evdev
@@ -107,21 +108,25 @@ def get_ev_key_input_devices(vid: str, pid: str) -> list[InputDevice]:
     """
     Returns keyboard devices matching the passed VID/PID.
     """
-    print_to_screens(f"[*] Checking for keyboard capabilities on device {vid}:{pid}...")
-    devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
-
     vid_int = int(vid, 16)
     pid_int = int(pid, 16)
 
     key_input_devices: list[InputDevice] = []
 
-    for device in devices:
-        if device.info.vendor == vid_int and device.info.product == pid_int:
-            if EV_KEY in device.capabilities():
-                caps = set(device.capabilities()[EV_KEY])
-                if any(key in caps for key in RELEVANT_KEYBOARD_KEYS):
-                    print_to_screens(f"[+] Found keyboard input device: {device.name} ({device.path})")
-                    key_input_devices.append(device)
+    for path in evdev.list_devices():
+        try:
+            device = evdev.InputDevice(path)
+            if device.info.vendor == vid_int and device.info.product == pid_int:
+                caps_dict = device.capabilities()
+                if EV_KEY in caps_dict:
+                    caps = set(caps_dict[EV_KEY])
+                    if any(key in caps for key in RELEVANT_KEYBOARD_KEYS):
+                        print_to_screens(f"[+] Found keyboard input device: {device.name} ({device.path})")
+                        key_input_devices.append(device)
+                        continue
+            device.close()
+        except Exception:
+            continue
 
     return key_input_devices
 
@@ -131,10 +136,17 @@ def start_hid_inspector(vid: str, pid: str) -> bool:
     Intercepts and displays all keystrokes from the specified HID device.
     Keystrokes are grabbed exclusively so they are NOT executed inside the VM shell.
     """
-    devices: list[InputDevice] = get_ev_key_input_devices(vid, pid)
+    devices: list[InputDevice] = []
+    # Wait up to 5 seconds for udev to create /dev/input/event* after USB hotplug
+    for _ in range(100):
+        devices = get_ev_key_input_devices(vid, pid)
+        if devices:
+            break
+        time.sleep(0.05)
 
     if not devices:
         print_to_screens("[!] No keyboard capabilities found for this device.")
+        host_communication.send_to_host("ok,False")
         return True
 
     # Grab devices to protect VM shell from command execution
@@ -241,7 +253,7 @@ def start_hid_inspector(vid: str, pid: str) -> bool:
                             print_to_screens("\n", newline=False)
                             full_line = "".join(current_line)
                             try:
-                                host_communication.send_to_host(f"HID_INPUT:{full_line}")
+                                host_communication.send_to_host(f"HID_INPUT:{full_line}", non_blocking=True)
                             except Exception:
                                 pass
                             current_line = []
