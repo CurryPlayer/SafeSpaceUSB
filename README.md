@@ -1,78 +1,68 @@
-# USBeSafe
-> **A VM-based USB Security System for Linux**
+# SafeSpaceUSB
+> **A 100% Linux User-Space BadUSB Defense & VM HID Inspection System**
 
-*Most of this README was automatically generated using Claude Sonnet 4.5 and was manually reviewed for correctness by the Project Team*
-
-**Authors:** Rode L., Schreyer C., Kats R., Everke T., Debebe A., Ilitz P.
+**SafeSpaceUSB** combines the **GoodUSB** principle (enforcing USB interface permissions based on user expectations) with isolated **QEMU/KVM live HID inspection** from **USBeSafe** — implemented purely in Python in **Linux User Space** without requiring any custom kernel patches.
 
 ---
 
 ## 🔒 Overview
 
-USBeSafe is a security tool that protects Linux systems from malicious USB devices by intercepting USB connections and analyzing them in an isolated virtual machine environment. It provides protection against:
+BadUSB attacks abuse the trust-by-default nature of the USB protocol by embedding malicious firmware in USB devices (e.g., a USB flash drive that secretly registers an additional HID keyboard interface to inject keystrokes).
 
-- **Malware on USB storage devices** - Files are scanned for viruses before being made accessible to the host
-- **Bad USB attacks** - Unauthorized HID devices (keyboards, mice) are detected and blocked
-- **Data exfiltration** - All USB interactions are isolated in a VM before reaching your system
+While **GoodUSB (2015)** required Linux kernel modifications to mediate USB enumeration, **SafeSpaceUSB** leverages modern Linux `sysfs` mechanisms to achieve interface-level access control completely in user space:
 
-### How It Works
-
-1. **Automatic Interception**: When you plug in a USB device, USBeSafe's daemon (`usbesafed`) intercepts it before the host system can interact with it
-2. **VM Isolation**: The device is passed to a fresh, isolated virtual machine for analysis
-3. **Malware Scanning**: All files on storage devices are scanned for malicious content
-4. **Bad USB Detection**: The system identifies and blocks devices that attempt to pose as unauthorized input devices (keyboards, mice)
-5. **Safe Access**: Only if all content are marked safe, the files are made available to the host via a virtual USB device
+- **Zero-Trust USB Interception** — Disables `authorized_default` (`0`) on all USB root hubs and sets `/sys/bus/usb/drivers_autoprobe` to `0` so newly connected USB devices cannot load any drivers automatically.
+- **Pre-Driver Descriptor Parsing** — Reads raw binary USB descriptors directly from `/sys/bus/usb/devices/<dev>/descriptors` while the device is still unauthorized (`authorized = 0`), revealing every requested USB interface (`Mass Storage`, `HID`, `Audio`, `Video`, etc.) before any kernel driver is loaded.
+- **User-Expectation Policy Engine (GoodUSB Principle)** — Prompts the user to classify the connected device (`USB-Stick`, `Tastatur`, `Maus`, `Headset`, `Mikrofon`, `Webcam`) and compares the expected interfaces against the device's claimed interfaces.
+- **Selective Per-Interface Enforcement (Composite Devices)** — Locks disallowed interfaces (such as a covert HID interface on a USB flash drive) at the kernel level via `<interface>/authorized = 0` and selectively triggers `/sys/bus/usb/drivers_probe` **only** for the permitted interfaces (e.g., `usb-storage` only).
+- **Isolated VM Live HID Inspection** — Passes suspicious or HID-capable devices into a disposable Alpine Linux QEMU/KVM VM (no network, ephemeral overlay) via QMP hotplug after a VirtIO boot handshake. Inside the VM, `evdev.grab()` blocks shell execution and displays all keystrokes live on the VM console.
+- **Policy-Based Device Recognition & Spoofing Detection** — Remembers approved device categories and allowed interface numbers in `files/whitelist_policies.json`, asks for brief user confirmation on reconnect, and raises a spoofing warning if a known device suddenly requests different/new interfaces.
+- **Automatic System Restoration** — Signal handlers (`SIGINT`, `SIGTERM`, `SIGHUP`) and `atexit` hooks guarantee that `authorized_default`, `interface_authorized_default`, and `drivers_autoprobe` are restored to `1` upon exit.
 
 ---
 
 ## 🏗️ Architecture
 
-USBeSafe consists of three main components:
+SafeSpaceUSB consists of host-side user-space components and an isolated guest VM environment:
 
-### 1. Host Components
+### 1. Host Components (`components/host/safespaceusbd/src/`)
 
-- **`usbesafed`** - Main daemon running on the host system
-  - Intercepts USB devices on insertion
-  - Manages USB authorization and device enumeration
-  - Creates and manages VMs for device analysis
-  - Handles virtual USB device creation
-  
-- **`usbesafe-cli`** - Command-line interface
-  - Start/stop the daemon
-  - View device status and scan results
-  - Configure system behavior
-  
-- **`usbesafe-gui`** - Graphical user interface (_not yet implemented_)
-  - User-friendly controls for the system
-  - Visual feedback on device status
+- **`host_daemon.py`** — Main host daemon
+  - Disables `authorized_default` and `drivers_autoprobe` on startup and restores them cleanly on exit
+  - Listens for USB `add` events via `pyudev`
+  - Enforces per-interface authorization (`authorize_selected_interfaces`)
+  - Manages the disposable Alpine QEMU/KVM VM, VirtIO handshake (`VM_READY` → QMP `usb-host` hotplug), and cleanup
+- **`usb_policy.py`** — User-space descriptor parser & GoodUSB policy engine
+  - Parses `/sys/bus/usb/devices/<dev>/descriptors` while `authorized = 0`
+  - Evaluates device interfaces against the 6 supported categories (`USB-Stick`, `Tastatur`, `Maus`, `Headset`, `Mikrofon`, `Webcam`)
+- **`popup.py`** — English YAD GUI dialogs
+  - Device category selection dialog (showing metadata and all claimed interfaces)
+  - BadUSB discrepancy warnings, Headset/Mouse/Keyboard HID action dialogs, and VM live inspection controls
+  - Known-device confirmation and interface-anomaly/spoofing warning dialogs
+- **`manage_usb_ids.py`** — `usb.ids` lookup & policy database manager
+  - Resolves human-readable vendor/product names via `files/usb.ids`
+  - Manages device hashes and saved interface policies in `files/whitelist_policies.json` (and `files/whitelist.txt`)
+- **`create_base_image.py` / `edit_base_image.py`** — Helpers to create and customize the Alpine Linux base VM image
 
-### 2. Guest Components (VM)
+### 2. Guest Components (`components/guest/usbesafed-vm/src/`)
 
-- **`usbesafed-vm`** - Guest daemon running inside the VM
-  - Receives USB devices from host
-  - Coordinates scanning operations
-  - Communicates scan results back to host
-  
-- **`scanner.py`** - Virus scanning engine
-  - Performs malware detection on files
-  - Returns detailed scan reports
-  
-- **`bad_usb_check.py`** - Bad USB detection
-  - Identifies unauthorized HID devices
-  - Prevents keyboard/mouse emulation attacks
-
-### 3. Shared Components
-
-- **Configuration files** - Device whitelists, USB IDs
+- **`orchestrator.py`** — Guest daemon started via OpenRC
+  - Disables TTY echo on `tty1`/`console`
+  - Sends `VM_READY` over VirtIO serial (`com.securepass.comm`) so the host safely hotplugs the USB device via QMP
+  - Detects bound HID drivers and starts the live HID inspector
+- **`badusb/bad_usb_check.py`** — Safe HID Live Inspector
+  - Detects all `EV_KEY`-capable input devices matching the passed `VID:PID` and reports whether full keyboard capabilities (`A-Z`, `ENTER`, modifiers) or only media/mouse buttons are present
+  - Exclusively grabs input devices with `evdev.grab()` and prints all keystrokes and key combinations (`CTRL+ALT+T`, `WIN+R`, etc.) live on the VM console
+- **`host_communication.py`** — VirtIO serial communication helper
 
 ---
 
 ## 📋 Requirements
 
-- **Operating System**: Linux (tested on Fedora 45 and Debian/Ubuntu)
+- **Operating System**: Linux (tested on Fedora and Debian/Ubuntu, Kernel 4.4+ for per-interface `authorized` support)
 - **Virtualization**: QEMU / KVM support (`/dev/kvm`)
 - **Python**: 3.9 or higher
-- **Privileges**: Root / sudo access (for USB sysfs management and QEMU hardware passthrough)
+- **Privileges**: Root / `sudo` access (for USB `sysfs` management and QEMU hardware passthrough)
 
 ---
 
@@ -137,7 +127,7 @@ In the opened QEMU installation window:
 
 ### Step 2: Provision Guest Scripts & Dependencies into the Image
 
-Using `virt-customize`, the guest scripts and OpenRC services are injected directly into the offline image. The interactive shell on `tty1` is permanently disabled to ensure no commands can ever be executed, and required Python input drivers are installed without ClamAV:
+Using `virt-customize`, the guest scripts and OpenRC services are injected directly into the offline image. The interactive shell on `tty1` is permanently disabled to ensure no commands can ever be executed:
 
 ```bash
 export LIBGUESTFS_BACKEND=direct
@@ -180,7 +170,7 @@ virt-customize -a images/alpine-base.qcow2 \
 
 ---
 
-## 🎮 Usage & HID Inspection
+## 🎮 Usage & Workflow
 
 ### 1. Start the Daemon
 
@@ -194,109 +184,70 @@ Start the daemon with elevated privileges:
 sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host/safespaceusbd/src/host_daemon.py
 ```
 
-### 2. Plug in a USB Device & Inspect
+### 2. Plug in a USB Device
 
-1. As soon as a USB device is plugged in, `host_daemon.py` automatically blocks host driver loading (`drivers_autoprobe = 0`) and sets `authorized_default = 0`.
-2. A dialog prompt appears: **"Scan Device?"**.
-3. When selecting **"Scan Device"**:
-   - The VM starts with a native QEMU GTK window.
-   - The USB device is forwarded into the VM via hardware passthrough.
-   - **Safe HID Inspector:** The VM grabs the input device exclusively using `evdev.grab()`. Keystrokes (including key combinations like `CTRL+ALT+T`, `WIN+R`, strings, etc.) are **not** executed by the VM shell; instead, they are decoded and displayed in real time on the VM console screen.
-   - A control popup on the host allows you to decide:
-     - **"Stop Analysis & Eject"**: Shuts down the VM and safely disconnects/ejects the USB device.
-     - **"Authorize Device on Host"**: Shuts down the VM, whitelists the device, and safely loads drivers on the host.
-4. When stopping (`Ctrl+C` or termination), a signal handler automatically restores the host kernel's default USB configuration.
-
----
-
-## 📖 Documentation
-
-Detailed documentation is available in the `docs/` directory:
-
-- [Requirements Specification](docs/Requirements_Specification.md) - Complete system requirements and workflow _deprecated_
-- [Setup Guides](components/host/safespaceusbd/SETUP.md) - Detailed setup instructions
-- [Bad USB Protection](docs/findings/badusb/Bad_usb_protection.md) - Technical details on Bad USB detection
-- [Seminar Paper](docs/USBeSafe.pdf): Detailed Documentation as a seminar paper
+1. **Interception & Descriptor Inspection**: `host_daemon.py` intercepts the device while `authorized = 0` and `drivers_autoprobe = 0` and parses all requested USB interfaces from `/sys/bus/usb/devices/<dev>/descriptors`.
+2. **Device Selection (New Device)**: A dialog displays the device metadata and requested interfaces (highlighting HID interfaces) and asks you to select what you plugged in:
+   - **USB-Stick**: Allows only Mass Storage (`0x08`). If an HID interface (`0x03`) is also present, a BadUSB warning appears allowing you to **Inspect in VM**, **Allow as USB-Stick Only (No HID)** (binds `usb-storage` on host while keeping HID locked at `authorized = 0`), or **Block & Eject**.
+   - **Tastatur**: Offers to **Inspect in VM** first or **Authorize Directly on Host**.
+   - **Maus**: Pure Boot-Mouse (`03:01:02`) is allowed directly; if an additional Keyboard/Generic HID interface is present, it can only be enabled **after VM inspection** (or you can immediately allow the pure mouse interface only).
+   - **Headset**: Pure Audio (`0x01`) is allowed directly; if an HID interface (`0x03`) is present, you can choose between **Inspect in VM**, **Allow Directly (Audio + HID)**, **Audio Only (Block HID)**, or **Block & Eject**.
+   - **Mikrofon / Webcam**: Allows Audio (`0x01`) / Video (`0x0e`) and warns on unexpected HID interfaces.
+3. **VM Live HID Inspection**: When inspecting in the VM, QEMU launches with a GTK window, waits for `VM_READY`, hotplugs the USB device via QMP, and displays all keystrokes safely in real time via `evdev.grab()`. A host control popup lets you decide whether to eject or selectively authorize the device afterwards.
+4. **Known Devices**: On subsequent connections, a brief GoodUSB confirmation popup asks you to confirm the device before binding only its saved allowed interfaces. If the device suddenly claims different interfaces, a spoofing warning is raised.
+5. **Graceful Exit**: Pressing `Ctrl+C` (or sending `SIGTERM`) automatically stops any running VM, removes the temporary overlay, and restores `drivers_autoprobe = 1`, `authorized_default = 1`, and `interface_authorized_default = 1`.
 
 ---
 
-## 🔧 Configuration
+## 📖 Documentation & References
 
-Configuration files are located in `files/`:
+- [USBeSafe Seminar Paper](docs/USBeSafe.pdf) — Original seminar paper on VM-based USB isolation
+- [BadUSB Protection Findings](docs/findings/badusb/Bad_usb_protection.md) — Technical notes on `authorized_default`, `drivers_autoprobe`, and `bConfigurationValue`
+- [USB Device Class Findings](docs/findings/badusb/Identify-USB-Device-Type.md) — Interface descriptor logs of real keyboards, mice, headsets, flash drives, and Pi Pico BadUSB
+- [Setup Guide](components/host/safespaceusbd/SETUP.md) — Additional setup details
 
-- **`usbesafe.conf`** - Main configuration file (no longer in use)
-- **`whitelist.txt`** - Authorized device IDs
-- **`usb.ids`** - USB device database
+---
 
-Example configuration options:
-- Enable/disable Bad USB protection
-- Set default authorization mode
-- Configure scanning sensitivity
-- Customize notification behavior
+## 🔧 Configuration & Data Files
+
+Located in `files/`:
+
+- **`whitelist_policies.json`** — Structured GoodUSB device policy database (stores device hash, category, claimed interfaces, and allowed interface numbers)
+- **`whitelist.txt`** — Legacy hash whitelist (kept synchronized)
+- **`usb.ids`** — Local USB vendor/product ID database (auto-updated every 7 days)
 
 ---
 
 ## 📁 Directory Structure
 
 ```
-securepass/
+SafeSpaceUSB/
 ├── components/
-│   ├── host/                    # Host-side components
-│   │   ├── usbesafed/          # Main host daemon
-│   │   ├── usbesafe-cli/       # Command-line interface
-│   │   └── usbesafe-gui/       # Graphical user interface
-│   ├── guest/                   # VM-side components
-│   │   ├── badusb/             # BadUSB scanner
-│   │   ├── usbesafed-vm/       # Guest daemon
-│   │   ├── scanner/            # Malware scanner
-│   │   └── init-script/        # VM initialization
-│   └── shared/                  # Shared schemas and protocols
-├── docs/                        # Documentation
-│   ├── Requirements_Specification.md
-│   ├── Journal.md
-│   └── findings/               # Research and technical findings
-├── files/                      # Configuration files
-│   ├── usbesafe.conf           # (no longer in use)
-│   ├── whitelist.txt
-│   └── usb.ids
-└── images/                      # VM base images
-    └── alpine-base.qcow2
+│   ├── host/
+│   │   ├── safespaceusbd/src/
+│   │   │   ├── host_daemon.py          # Main user-space daemon & selective interface enforcer
+│   │   │   ├── usb_policy.py           # Raw sysfs descriptor parser & GoodUSB policy engine
+│   │   │   ├── popup.py                # English YAD GUI dialogs
+│   │   │   ├── manage_usb_ids.py       # usb.ids lookup & policy database
+│   │   │   ├── vusb.py                 # QMP client & legacy vUSB helper
+│   │   │   ├── create_base_image.py    # Alpine Linux base VM installer
+│   │   │   └── edit_base_image.py      # Interactive base VM editor
+│   │   ├── usbesafe-cli/               # Legacy CLI
+│   │   └── usbesafe-gui/               # Legacy GUI stub
+│   ├── guest/
+│   │   ├── usbesafed-vm/src/
+│   │   │   ├── orchestrator.py         # Guest OpenRC daemon & VirtIO handshake
+│   │   │   ├── host_communication.py   # VirtIO serial helper
+│   │   │   └── badusb/bad_usb_check.py # Safe evdev.grab() HID live inspector
+│   │   └── init-script/                # VM provisioning script
+│   └── shared/                         # Shared schemas
+├── docs/                               # Papers & technical findings
+├── files/                              # usb.ids, whitelist_policies.json, whitelist.txt
+└── images/                             # alpine-base.qcow2 & temporary overlay.qcow2
 ```
-
----
-
-## 🛠️ Development
-
-### Project Structure
-
-- **Host daemon**: [components/host/safespaceusbd/src/](components/host/safespaceusbd/src/)
-- **Guest daemon**: [components/guest/usbesafed-vm/src/](components/guest/usbesafed-vm/src/)
-- **Scanner**: [components/guest/scanner/](components/guest/scanner/)
-
-### Building the VM Image
-
-The base VM image can be created using:
-```bash
-cd components/host/safespaceusbd/src
-python create_base_image.py
-```
-
-To customize the base image:
-```bash
-python edit_base_image.py
-```
-
----
-
-## 🔐 Security Considerations
-
-- USBeSafe adds a security layer but should be part of a defense-in-depth strategy
-- The VM isolation protects against most attacks, but sophisticated exploits targeting the hypervisor could bypass protection
-- Keep your system and QEMU/KVM updated to ensure VM isolation integrity
-- Regularly update virus signatures and scanner definitions
 
 ---
 
 ## ⚠️ Disclaimer
 
-This software is provided as-is for educational and research purposes. While USBeSafe provides protection against common USB-based threats, no security solution is 100% effective. Always exercise caution when connecting unknown USB devices to your system.
+This software is provided as-is for educational and research purposes. While SafeSpaceUSB provides strong user-space protection against common BadUSB attacks by enforcing least-privilege USB interface binding and VM isolation, no security solution is 100% effective. Always exercise caution when connecting unknown USB devices to your system.
