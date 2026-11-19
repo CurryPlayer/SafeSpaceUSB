@@ -126,7 +126,7 @@ def show_device_selection_popup(
         usb_policy.CAT_MOUSE: "Allows HID Mouse (03:01:02) – keyboard interfaces only after VM inspection",
         usb_policy.CAT_HEADSET: "Allows Audio (0x01) – for HID, choose between VM inspection or direct approval",
         usb_policy.CAT_MICROPHONE: "Allows Audio (0x01) – blocks unexpected HID",
-        usb_policy.CAT_WEBCAM: "Allows Video (0x0e) & Audio (0x01) – strictly blocks HID",
+        usb_policy.CAT_WEBCAM: "Allows Video (0x0e) and Audio (0x01) – strictly blocks HID",
     }
 
     cmd = [
@@ -144,7 +144,7 @@ def show_device_selection_popup(
         "--column=Allowed Interfaces / Policy:TEXT",
         "--print-column=2",
         "--separator=",
-        "--button=Block & Eject:1",
+        "--button=Block and Eject:1",
         "--button=Confirm Selection:0",
     ]
 
@@ -327,7 +327,7 @@ def show_policy_action_popup(
             "--center",
             "--on-top",
             "--buttons-layout=center",
-            "--button=Block & Eject:1",
+            "--button=Block and Eject:1",
         ]
 
         if evaluation.has_any_matching_base_interface:
@@ -364,7 +364,7 @@ def show_policy_action_popup(
             "--center",
             "--on-top",
             "--buttons-layout=center",
-            "--button=Block & Eject:1",
+            "--button=Block and Eject:1",
             "--button=Audio Only (Block HID):2",
             "--button=Allow Directly (Audio + HID):3",
             "--button=Inspect in VM:0",
@@ -402,7 +402,7 @@ def show_policy_action_popup(
             "--center",
             "--on-top",
             "--buttons-layout=center",
-            "--button=Block & Eject:1",
+            "--button=Block and Eject:1",
         ]
         if evaluation.has_any_matching_base_interface:
             cmd.append("--button=Mouse Interface Only (Block Keyboard):2")
@@ -437,7 +437,7 @@ def show_policy_action_popup(
             "--center",
             "--on-top",
             "--buttons-layout=center",
-            "--button=Block & Eject:1",
+            "--button=Block and Eject:1",
             "--button=Authorize Directly on Host:3",
             "--button=Inspect in VM:0",
         ]
@@ -497,7 +497,7 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
                     "--center",
                     "--on-top",
                     "--buttons-layout=center",
-                    "--button=Stop Analysis & Eject:1",
+                    "--button=Stop Analysis and Eject:1",
                     "--button=Authorize Device on Host:0",
                 ],
                 capture_output=True,
@@ -528,7 +528,7 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
         "--center",
         "--on-top",
         "--buttons-layout=center",
-        "--button=Stop Analysis & Eject:1",
+        "--button=Stop Analysis and Eject:1",
     ]
 
     # Determine which authorization buttons make sense for the chosen category
