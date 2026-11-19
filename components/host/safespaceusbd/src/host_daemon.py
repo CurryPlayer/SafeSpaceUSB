@@ -10,6 +10,7 @@ import sys
 import time
 import socket
 from pathlib import Path
+from typing import List, Optional
 import pyudev
 from pyudev import Monitor, Context
 
@@ -18,6 +19,8 @@ from vusb import VirtualUSBStick, QMPClient
 from popup import show_delete_vusb_popup, StatusWindow, BadUsbCheckWindow
 import manage_usb_ids
 import check_and_load_bad_usb_config
+import usb_policy
+from usb_policy import PolicyEvaluation, USBInterfaceInfo
 
 # ---------------- CONFIG ----------------
 VM_NAME_PREFIX = "alpine-usb-"
@@ -44,7 +47,6 @@ UDISKS2_WAS_DISABLED = False
 _CLEANUP_DONE = False
 
 
-
 # ============================================================
 #                      Dependencies Checker
 # ============================================================
@@ -57,7 +59,7 @@ def check_system_deps():
         "qemu-img": "qemu-utils",
         "wget": "wget",
         "virsh": "virsh",
-        "yad": "yad"
+        "yad": "yad",
     }
 
     for tool, package in tools.items():
@@ -65,7 +67,7 @@ def check_system_deps():
             missing.append(package)
 
     if missing:
-        print("USBeSafe startup check:\n")
+        print("SafeSpaceUSB startup check:\n")
         print(f"Missing system packages detected: {missing}\n")
         print("To install on Fedora, run:")
         print("  sudo dnf install -y qemu-system-x86-core qemu-img libvirt-client qemu-kvm wget curl yad\n")
@@ -87,8 +89,7 @@ def disable_udisks2_service():
     Masks and stops udisks2.service to disable auto-mount.
     """
     global UDISKS2_WAS_DISABLED
-    return  # todo remove return after development is finished to disable udisks2
-    # 1. systemctl mask udisks2.service
+    return  # kept disabled so authorized mass-storage interfaces can be used normally on the host
     mask_command = ["systemctl", "mask", "udisks2.service"]
     try:
         subprocess.run(mask_command, check=True, capture_output=True, text=True)
@@ -97,7 +98,6 @@ def disable_udisks2_service():
         print(f"❌ Error when trying to mask udisks2. Code {e.returncode}: {e.stderr.strip()}")
         return False
 
-    # 2. systemctl stop udisks2.service
     stop_command = ["systemctl", "stop", "udisks2.service"]
     try:
         subprocess.run(stop_command, check=True, capture_output=True, text=True)
@@ -122,10 +122,10 @@ def restore_udisks2_service():
         print(f"❌ Error restoring udisks2: {e}")
 
 
-
 def set_usb_default_authorization(enable: bool):
     """
-    Iterates over all USB root hubs and sets the 'authorized_default' value.
+    Iterates over all USB root hubs and sets the 'authorized_default' value
+    (and restores 'interface_authorized_default' when re-enabling).
 
     Args:
         enable (bool):
@@ -134,7 +134,6 @@ def set_usb_default_authorization(enable: bool):
     """
     base_path = Path("/sys/bus/usb/devices")
 
-    # Determine the string value to write based on the boolean input
     target_value = "1" if enable else "0"
     state_desc = "ENABLED" if enable else "DISABLED"
 
@@ -146,24 +145,19 @@ def set_usb_default_authorization(enable: bool):
 
     changed_count = 0
 
-    # Iterate over all items in the directory
     for device_dir in base_path.iterdir():
-        # Filter: We only want Root Hubs (e.g., usb1, usb2, usb10)
-        # We ignore sub-devices like '1-1'
         if device_dir.name.startswith("usb") and device_dir.name[3:].isdigit():
-
             auth_file = device_dir / "authorized_default"
 
             if auth_file.exists():
                 try:
-                    # Read current value to check if an update is actually needed
                     current_val = auth_file.read_text().strip()
 
                     if current_val != target_value:
-                        # Write the new value
                         auth_file.write_text(target_value)
                         print(
-                            f"[OK] {device_dir.name}: authorized_default changed from {current_val} to {target_value}.")
+                            f"[OK] {device_dir.name}: authorized_default changed from {current_val} to {target_value}."
+                        )
                         changed_count += 1
                     else:
                         print(f"[INFO] {device_dir.name}: Already set to {target_value}.")
@@ -173,8 +167,17 @@ def set_usb_default_authorization(enable: bool):
                 except Exception as e:
                     print(f"[ERROR] Failed to access {device_dir.name}: {e}")
             else:
-                # Some controllers might not support this attribute
                 print(f"[SKIP] {device_dir.name}: File 'authorized_default' not found.")
+
+            # When restoring host defaults, ensure interface_authorized_default is also 1
+            if enable:
+                if_auth_file = device_dir / "interface_authorized_default"
+                if if_auth_file.exists():
+                    try:
+                        if if_auth_file.read_text().strip() != "1":
+                            if_auth_file.write_text("1")
+                    except Exception:
+                        pass
 
     print("-" * 40)
     print(f"[INFO] Done. Updated {changed_count} USB buses to {target_value}.")
@@ -190,13 +193,20 @@ def create_overlay():
     if os.path.exists(OVERLAY_IMAGE):
         os.remove(OVERLAY_IMAGE)
 
-    subprocess.run([
-        "qemu-img", "create",
-        "-f", "qcow2",  # <--- format of the new image
-        "-F", "qcow2",  # <--- tell QEMU the backing image format
-        "-b", str(BASE_IMAGE),
-        str(OVERLAY_IMAGE)
-    ], check=True)
+    subprocess.run(
+        [
+            "qemu-img",
+            "create",
+            "-f",
+            "qcow2",
+            "-F",
+            "qcow2",
+            "-b",
+            str(BASE_IMAGE),
+            str(OVERLAY_IMAGE),
+        ],
+        check=True,
+    )
 
     print("[INFO] Overlay created:", OVERLAY_IMAGE)
 
@@ -212,37 +222,41 @@ def start_vm(vid, pid, kvm_available=True):
     - overlay as root disk
     - virtio-serial port for communication
     - QMP for control
-    - pass through the real USB device
+    - pass through the real USB device via QMP once VM is ready
     """
-
     print("[INFO] Starting scanning VM with live display")
 
-    # Remove old sockets
     for s in (QMP_SOCKET, VIRTIO_SOCKET):
         if os.path.exists(s):
             os.remove(s)
     try:
         qemu_cmd = [
             "qemu-system-x86_64",
-            "-m", "1024",
-            "-smp", "2",
-
-            "-drive", f"file={OVERLAY_IMAGE},format=qcow2",
-
-            "-display", "gtk",
-
+            "-m",
+            "1024",
+            "-smp",
+            "2",
+            "-drive",
+            f"file={OVERLAY_IMAGE},format=qcow2",
+            "-display",
+            "gtk",
             # --- Disable network access ---
-            "-nic", "none",
+            "-nic",
+            "none",
             # --- Virtio communication channel ---
-            "-chardev", f"socket,id=virtiocomm,path={VIRTIO_SOCKET},server=on,wait=off",
-            "-device", "virtio-serial-pci",
-            "-device", "virtserialport,chardev=virtiocomm,name=com.securepass.comm",
-
+            "-chardev",
+            f"socket,id=virtiocomm,path={VIRTIO_SOCKET},server=on,wait=off",
+            "-device",
+            "virtio-serial-pci",
+            "-device",
+            "virtserialport,chardev=virtiocomm,name=com.securepass.comm",
             # --- QMP channel ---
-            "-qmp", f"unix:{QMP_SOCKET},server,nowait",
-            "-usb",  # Enable USB
+            "-qmp",
+            f"unix:{QMP_SOCKET},server,nowait",
+            "-usb",
             # --- USB controller (device will be hotplugged via QMP once VM is ready) ---
-            "-device", "qemu-xhci,id=xhci"
+            "-device",
+            "qemu-xhci,id=xhci",
         ]
 
         if kvm_available:
@@ -274,10 +288,9 @@ def wait_for_virtio(vm, timeout=600):
 
     start_time = time.time()
 
-    # Wait for virtio socket
     while not os.path.exists(VIRTIO_SOCKET):
         if vm.poll() is not None:
-            raise Exception(f"VVM died while booting (Exit Code: {vm.returncode})")
+            raise Exception(f"VM died while booting (Exit Code: {vm.returncode})")
 
         if time.time() - start_time > timeout:
             raise Exception("Exception waiting for Virtio Socket creation")
@@ -349,9 +362,9 @@ def wait_for_virtio_handshake(vm, vid, pid, status_window, timeout=600):
                         continue
                     print(f"[VM → HOST] {msg}")
                     if msg == "VM_READY":
-                        status_window.update("VM ready! Attaching USB device safely...")
+                        status_window.update("VM bereit! USB-Gerät wird sicher durchgereicht...")
                         attach_usb_host_via_qmp(vid, pid)
-                        status_window.update("Waiting for HID Inspector...")
+                        status_window.update("Warte auf HID Live-Inspektor in der VM...")
                     else:
                         return msg
 
@@ -409,8 +422,9 @@ def cleanup_overlay():
 
 
 # ============================================================
-#                       BAD USB CHECK
+#                       BAD USB CHECK (LEGACY)
 # ============================================================
+
 def bad_usb_check(first_message: str, vm, timeout) -> str:
     window = BadUsbCheckWindow()
     window.start()
@@ -418,30 +432,24 @@ def bad_usb_check(first_message: str, vm, timeout) -> str:
     try:
         message = first_message
         while True:
-            # Wenn wir keine Nachricht haben, warten wir auf die nächste
             if message is None:
-                # wait_for_virtio blockiert, bis was kommt
                 message = wait_for_virtio(vm, timeout).strip()
 
-            # Prüfen, ob es ein Status-Update ist
             if message in [BAD_USB_CHECK_GREEN, BAD_USB_CHECK_RED]:
                 window.next()
-                message = None  # Wichtig: Auf None setzen, damit wir im nächsten Loop neu lesen
+                message = None
             else:
-                # Es ist keine Farbe, also ist es das Endergebnis (oder Fehler)
                 return message
-
     finally:
-        # WICHTIG: Das Fenster wird geschlossen, egal ob return oder Crash
         window.close()
 
 
 # ============================================================
-#                    EXISTING USB LISTENER
+#             USB AUTHORIZATION & INTERFACE ENFORCER
 # ============================================================
 
 def set_usb_autoprobe(enabled: bool):
-    """Activates or deactivates driver_autoprobe"""
+    """Activates or deactivates /sys/bus/usb/drivers_autoprobe"""
     try:
         val = "1" if enabled else "0"
         with open("/sys/bus/usb/drivers_autoprobe", "w") as f:
@@ -454,41 +462,9 @@ def set_usb_autoprobe(enabled: bool):
         print(f"[ERROR] Could not set driver_autoprobe: {e}")
 
 
-def authorize_and_trigger_usb_probe(device: pyudev.Device):
-    """Send usb interface to drivers_probe"""
-    probing_path = "/sys/bus/usb/drivers_probe"
-
-    set_authorize_device(device.sys_path, True)
-
-    try:
-        with open(probing_path, "w") as f:
-            f.write(device.sys_name)
-
-        print(f"[INFO] USB probe initialized for {device.sys_name}")
-    except Exception as e:
-        print(f"[ERROR] Could not set driver_probe: {e}")
-
-    for child in device.children:
-        print(child.device_type)
-        if child.device_type == 'usb_interface':
-            sys_name = child.sys_name
-            print(f"Interface gefunden: {child.sys_name}")
-
-            try:
-                with open(probing_path, "w") as f:
-                    f.write(sys_name)
-
-                print(f"[INFO] USB probe initialized for {sys_name}")
-            except Exception as e:
-                print(f"[ERROR] Could not set driver_probe: {e}")
-
-
 def set_authorize_device(device_sys_path, enable: bool) -> bool:
     """
-    Activates or deactivates authorization
-    :param device_sys_path: The path to the device
-    :param enable: Whether to enable or disable authorization
-    :returns: True or False if setting the authorization value was successful
+    Activates or deactivates authorization of a USB device or interface.
     """
     try:
         val = "1" if enable else "0"
@@ -496,342 +472,493 @@ def set_authorize_device(device_sys_path, enable: bool) -> bool:
         with open(auth_path, "w") as f:
             f.write(val)
         if enable:
-            print(f"[INFO] Successfully authorized device {device_sys_path}")
+            print(f"[INFO] Successfully authorized {device_sys_path}")
         else:
-            print(f"[INFO] Successfully unauthorized device {device_sys_path}")
+            print(f"[INFO] Successfully de-authorized {device_sys_path}")
         return True
     except Exception as e:
-        print(f"[Error] An error occurred during authorization: {e}")
+        print(f"[Error] An error occurred during authorization of {device_sys_path}: {e}")
         return False
 
 
-def safe_authorize_device(device_sys_path):
+def safe_authorize_device(device_sys_path) -> bool:
     """
-    Authorizes the device but deactivates driver_autoprobe before, so no drivers are loaded on the host.
-    Also sets bConfigurationValue of this device to 1.
+    Authorizes the USB device while keeping drivers_autoprobe=0 so NO interface drivers
+    are loaded on the host. Also selects configuration 1 (bConfigurationValue=1) so the
+    kernel populates the interface subdirectories in sysfs.
     """
     print(f"[INFO] Deactivating driver_autoprobe globally and authorizing device: {device_sys_path}")
     set_usb_autoprobe(False)
     if set_authorize_device(device_sys_path, True):
-        time.sleep(0.5)  # wait a little
+        time.sleep(0.3)
     else:
-        print("Reactivating driver_autoprobe...")
-        set_usb_autoprobe(True)
         return False
 
     try:
         config_path = os.path.join(device_sys_path, "bConfigurationValue")
+        current_cfg = ""
+        if os.path.exists(config_path):
+            try:
+                with open(config_path, "r") as f:
+                    current_cfg = f.read().strip()
+            except Exception:
+                pass
 
-        with open(config_path, "w") as f:
-            f.write("1")
+        if current_cfg != "1":
+            with open(config_path, "w") as f:
+                f.write("1")
 
         print(f"[INFO] Device {device_sys_path} bConfigurationValue configured (Active Config=1)")
-        time.sleep(0.5)  # wait a little
+        time.sleep(0.3)
     except Exception as e:
-        print(f"ERROR: Could not set configuration: {e}")
+        print(f"[ERROR] Could not set bConfigurationValue: {e}")
         return False
 
     return True
 
 
+def authorize_selected_interfaces(device: pyudev.Device, allowed_if_nums: List[int]) -> bool:
+    """
+    GoodUSB-style user-space interface enforcer:
+    1. Safely authorizes the parent USB device with drivers_autoprobe=0 and bConfigurationValue=1.
+    2. Locks down all disallowed USB interfaces by unbinding any driver and writing '0'
+       to <interface>/authorized (preventing the kernel from ever binding a driver like usbhid).
+    3. Explicitly authorizes ('1' -> <interface>/authorized) and probes (/sys/bus/usb/drivers_probe)
+       ONLY the interface numbers listed in `allowed_if_nums`.
+    """
+    probing_path = "/sys/bus/usb/drivers_probe"
+    sys_dir = Path(device.sys_path)
+    dev_name = sys_dir.name
+
+    if not sys_dir.exists():
+        print(f"[ERROR] Device {device.sys_path} is no longer connected.")
+        return False
+
+    if not safe_authorize_device(device.sys_path):
+        print(f"[ERROR] Could not prepare device {device.sys_path} for selective interface binding.")
+        return False
+
+    # Ensure the generic 'usb' device driver is bound to the parent device if not already bound
+    if not (sys_dir / "driver").exists():
+        try:
+            with open(probing_path, "w") as f:
+                f.write(device.sys_name)
+            time.sleep(0.2)
+        except Exception as e:
+            print(f"[WARN] Could not probe parent USB device {device.sys_name}: {e}")
+
+    # Collect all interface directories (<dev_name>:<cfg>.<if_num>)
+    interface_dirs = []
+    for child in sorted(sys_dir.iterdir()):
+        if child.is_dir() and child.name.startswith(f"{dev_name}:") and (child / "bInterfaceNumber").exists():
+            interface_dirs.append(child)
+
+    if not interface_dirs:
+        print(f"[WARN] No sysfs interface subdirectories found under {device.sys_path}.")
+        return False
+
+    allowed_set = set(allowed_if_nums)
+
+    print("\n" + "-" * 60)
+    print(f"[POLICY ENFORCER] Applying interface permissions for {dev_name}")
+    print(f"  Allowed Interface Numbers : {sorted(list(allowed_set))}")
+    print("-" * 60)
+
+    # PASS 1: Explicitly disable and lock down all disallowed interfaces FIRST
+    for if_dir in interface_dirs:
+        try:
+            if_num = int((if_dir / "bInterfaceNumber").read_text().strip(), 16)
+            if_cls = int((if_dir / "bInterfaceClass").read_text().strip(), 16)
+        except Exception as e:
+            print(f"[WARN] Could not read interface attributes of {if_dir.name}: {e}")
+            continue
+
+        if if_num not in allowed_set:
+            # If any driver was somehow bound, unbind it immediately
+            driver_link = if_dir / "driver"
+            if driver_link.exists():
+                try:
+                    with open(driver_link / "unbind", "w") as f:
+                        f.write(if_dir.name)
+                    print(f"[SECURITY] Unbound driver from disallowed interface {if_dir.name}")
+                except Exception as e:
+                    print(f"[WARN] Could not unbind driver from {if_dir.name}: {e}")
+
+            # Set interface authorized = 0 so the Linux kernel blocks all future driver probes
+            if_auth_file = if_dir / "authorized"
+            if if_auth_file.exists():
+                try:
+                    if_auth_file.write_text("0")
+                except Exception as e:
+                    print(f"[WARN] Could not set authorized=0 on {if_dir.name}: {e}")
+
+            print(
+                f"  🔒 [BLOCKED] Interface #{if_num} ({if_dir.name}, Class 0x{if_cls:02x}) -> authorized=0, Driver=(none)"
+            )
+
+    # PASS 2: Authorize and trigger drivers_probe ONLY for allowed interfaces
+    probed_count = 0
+    for if_dir in interface_dirs:
+        try:
+            if_num = int((if_dir / "bInterfaceNumber").read_text().strip(), 16)
+            if_cls = int((if_dir / "bInterfaceClass").read_text().strip(), 16)
+        except Exception:
+            continue
+
+        if if_num in allowed_set:
+            if_auth_file = if_dir / "authorized"
+            if if_auth_file.exists():
+                try:
+                    if_auth_file.write_text("1")
+                except Exception as e:
+                    print(f"[WARN] Could not set authorized=1 on {if_dir.name}: {e}")
+
+            try:
+                with open(probing_path, "w") as f:
+                    f.write(if_dir.name)
+                probed_count += 1
+                bound_driver = (if_dir / "driver").resolve().name if (if_dir / "driver").exists() else "probed"
+                print(
+                    f"  ✅ [ALLOWED] Interface #{if_num} ({if_dir.name}, Class 0x{if_cls:02x}) -> Driver={bound_driver}"
+                )
+            except Exception as e:
+                print(f"[ERROR] Could not probe allowed interface {if_dir.name}: {e}")
+
+    print("-" * 60 + "\n")
+    return probed_count > 0
+
+
+def authorize_and_trigger_usb_probe(device: pyudev.Device):
+    """
+    Legacy helper that authorizes and probes all interfaces of a device.
+    """
+    interfaces = usb_policy.parse_device_descriptors(device.sys_path)
+    all_nums = [i.interface_number for i in interfaces]
+    if all_nums:
+        authorize_selected_interfaces(device, all_nums)
+        return
+
+    probing_path = "/sys/bus/usb/drivers_probe"
+    set_authorize_device(device.sys_path, True)
+    try:
+        with open(probing_path, "w") as f:
+            f.write(device.sys_name)
+    except Exception as e:
+        print(f"[ERROR] Could not set driver_probe: {e}")
+
+    for child in device.children:
+        if child.device_type == "usb_interface":
+            try:
+                with open(probing_path, "w") as f:
+                    f.write(child.sys_name)
+            except Exception as e:
+                print(f"[ERROR] Could not set driver_probe: {e}")
+
+
+# ============================================================
+#              MAIN USB ADD LISTENER & WORKFLOW
+# ============================================================
+
 def handle_add_usb():
     """
-    Listens to ADD udev events and reads the following properties:
-    - VID
-    - PID
-    - Serial Number (if present)
-    - Path
-    - Is mass storage device
-
-    Shows popup, creates status window, then runs the full
-    production scanning pipeline (overlay, virtio, QMP, OK/FAIL, copy_done).
+    Listens to ADD udev events for USB devices, reads raw USB interface descriptors
+    from sysfs while authorized=0 (no drivers loaded), and runs the SafeSpaceUSB
+    GoodUSB-style policy & VM HID inspection workflow.
     """
-
     context: Context = pyudev.Context()
     monitor: Monitor = pyudev.Monitor.from_netlink(context)
-    monitor.filter_by(subsystem='usb')
+    monitor.filter_by(subsystem="usb")
 
     print("=" * 60)
-    print("Waiting for new USB Devices... (Event type ADD)")
+    print("SafeSpaceUSB active: Waiting for new USB Devices... (Event type ADD)")
     print("=" * 60)
 
     for device in iter(monitor.poll, None):
         device: pyudev.Device = device
 
-        # --- Check correct event type ---
-        if device is None or device.action != 'add':
+        if device is None or device.action != "add":
             continue
 
-        ############### SEE DEVICE ATTRIBUTES ###############
-        # for key, value in device.items():
-        #    print(f"  {key:<20}: {value}")
-
-        print(f"[INFO] {device} connected")
-
-        # --- Only parent USB device ---
-        if device.get('DEVTYPE') != 'usb_device':
-            print(f"Device type is {device.get('DEVTYPE')}. Skipping.")
+        if device.get("DEVTYPE") != "usb_device":
             continue
 
+        print(f"\n[INFO] USB Device connected at {device.sys_path}")
+
+        # Ensure device remains unauthorized and no drivers are autoprobed
+        set_usb_autoprobe(False)
         set_authorize_device(device.sys_path, False)
 
-        print(f"[INFO] Safe wakeup of {device.device_path}...")
-
-        # --- VID/PID extraction ---
-        vid = device.get('ID_VENDOR_ID', None)
-        pid = device.get('ID_MODEL_ID', None)
-        serial = device.get('ID_SERIAL_SHORT', device.get('ID_SERIAL', None))
+        # Extract VID, PID, Serial
+        vid = device.get("ID_VENDOR_ID", None)
+        pid = device.get("ID_MODEL_ID", None)
+        serial = device.get("ID_SERIAL_SHORT", device.get("ID_SERIAL", None))
 
         if vid is None or pid is None:
-            print("[Warning] Cannot identify usb device")
-            print("[Warning] Device does not provide a vendor id and / or a product id. Skipping.")
-            continue
-
-        # Extract human-readable vendor and product names from vid and pid
-        vendor_name, product_name = manage_usb_ids.get_vendor_and_product_names(device)
-
-        # Wait briefly for kernel to finish setting up children
-        time.sleep(2)
-
-        print("\n✅ New USB Device detected!")
-        print("-" * 40)
-        print(f"  VID               : {vid}, {vendor_name}")
-        print(f"  PID               : {pid}, {product_name}")
-        print(f"  Serial Number     : {serial}")
-        print(f"  Path              : {device.device_path}")
-        print("-" * 40)
-        print("\n")
-
-        device_info = {"vid": vid, "vendor_name": vendor_name, "pid": pid, "product_name": product_name,
-                       "serial": serial}
-
-        # check if usb device is already on the whitelist
-        device_hash_for_whitelisting = manage_usb_ids.get_hashed_device_attributes(device)
-        is_on_whitelist = manage_usb_ids.is_device_whitelisted(device_hash_for_whitelisting)
-        if is_on_whitelist:
-            print("[Info] Device is present on the whitelist.")
-            authorize_and_trigger_usb_probe(device)
-            print("[OK] Check complete. Device can now be used on the host system")
-            continue
-
-        else:
-            print("[Warning] Device is NOT present on the whitelist and needs to be scanned.")
-
-            if not popup.show_scan_popup(device_info):
-                print("🚫 Scan cancelled by user")
+            # Fallback: try reading idVendor and idProduct directly from sysfs
+            try:
+                sys_p = Path(device.sys_path)
+                vid = (sys_p / "idVendor").read_text().strip()
+                pid = (sys_p / "idProduct").read_text().strip()
+            except Exception:
+                print("[Warning] Cannot identify USB device (missing VID/PID). Skipping.")
                 continue
 
-            print("[Info] Scan accepted by user (or auto-timeout). Device will be passed to VM for secure scanning...")
+        vendor_name, product_name = manage_usb_ids.get_vendor_and_product_names(device)
 
-            # deactivate device_autoprobe and then authorize this device
-            safe_authorize_device(device.sys_path)
+        # Read requested USB interfaces from /sys/bus/usb/devices/<dev>/descriptors while authorized=0!
+        interfaces = usb_policy.parse_device_descriptors(device.sys_path)
+        if not interfaces:
+            time.sleep(0.3)
+            interfaces = usb_policy.parse_device_descriptors(device.sys_path)
 
-            status_window = StatusWindow(device_info)
-            status_window.start()
-            status_window.update("Building VM configuration...")
-            try:
-                status_window.update("Preparing VM overlay and starting VM with live display...")
+        claimed_codes = [i.code_str for i in interfaces]
 
-                # --- Full Scan & HID Inspection Logic ---
-                run_prod_scan(vid, pid, status_window, device, device_hash_for_whitelisting, device_info)
+        print("\n✅ New USB Device detected (authorized=0, drivers blocked)!")
+        print("-" * 60)
+        print(f"  VID               : {vid} ({vendor_name})")
+        print(f"  PID               : {pid} ({product_name})")
+        print(f"  Serial Number     : {serial}")
+        print(f"  Sysfs Path        : {device.sys_path}")
+        print("  Requested USB-Interfaces (from descriptors without drivers):")
+        for line in usb_policy.format_interfaces_for_display(interfaces).splitlines():
+            print(f"    - {line}")
+        print("-" * 60 + "\n")
 
-            except Exception as e:
-                status_window.update(f"Error: {str(e)}")
-                print(f"[ERROR] Exception during VM scan: {e}")
-                time.sleep(3)
-                status_window.close()
-                raise
+        device_info = {
+            "vid": vid,
+            "vendor_name": vendor_name,
+            "pid": pid,
+            "product_name": product_name,
+            "serial": serial,
+        }
+
+        device_hash = manage_usb_ids.get_hashed_device_attributes(device)
+        policy_entry = manage_usb_ids.get_device_policy(device_hash)
+
+        # ------------------------------------------------------------
+        # 1. KNOWN DEVICE WORKFLOW (GoodUSB Confirmation & Anomaly Check)
+        # ------------------------------------------------------------
+        if policy_entry is not None:
+            saved_claimed = policy_entry.get("claimed_interfaces", [])
+            saved_category = policy_entry.get("category", usb_policy.CAT_USB_STICK)
+            saved_allowed_nums = policy_entry.get("allowed_interface_numbers", [])
+
+            if saved_claimed == claimed_codes:
+                print(f"[INFO] Device found in Policy DB (Category: {saved_category}). Asking user for confirmation...")
+                decision = popup.show_known_device_confirmation_popup(device_info, policy_entry, interfaces)
+
+                if decision == "ALLOW":
+                    authorize_selected_interfaces(device, saved_allowed_nums)
+                    print("[OK] Known device authorized with saved interface policy.")
+                    continue
+                elif decision == "INSPECT_VM":
+                    evaluation = usb_policy.evaluate_policy(saved_category, interfaces)
+                    run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
+                    continue
+                else:
+                    print("[INFO] Known device rejected by user. Ejecting...")
+                    eject_usb_device(device.sys_path)
+                    continue
+            else:
+                print("[ALERT] Known device hash claims DIFFERENT USB interfaces than previously registered!")
+                anomaly_action = popup.show_anomaly_warning_popup(device_info, policy_entry, interfaces)
+                if anomaly_action == "INSPECT_VM":
+                    evaluation = usb_policy.evaluate_policy(saved_category, interfaces)
+                    run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
+                    continue
+                elif anomaly_action == "RECLASSIFY":
+                    manage_usb_ids.remove_device_policy(device_hash)
+                    # Fall through to new device classification below
+                else:
+                    eject_usb_device(device.sys_path)
+                    continue
+
+        # ------------------------------------------------------------
+        # 2. NEW DEVICE WORKFLOW: Always show GoodUSB Category Selection first
+        # ------------------------------------------------------------
+        selected_category = popup.show_device_selection_popup(device_info, interfaces)
+        if selected_category is None:
+            print("🚫 Canceled device selection. Device will be ejected...")
+            eject_usb_device(device.sys_path)
+            continue
+
+        evaluation = usb_policy.evaluate_policy(selected_category, interfaces)
+        print(f"[POLICY] Category='{selected_category}' -> Case='{evaluation.case_type}' ({evaluation.reason_message})")
+
+        # Case A: Clean device matching expectation without risky HID interfaces
+        if evaluation.case_type == usb_policy.CASE_CLEAN_DIRECT:
+            print(f"[OK] Interfaces match category '{selected_category}' without unexpected HID.")
+            if authorize_selected_interfaces(device, evaluation.base_allowed_if_nums):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    selected_category,
+                    evaluation.base_allowed_if_nums,
+                    claimed_codes,
+                )
+            continue
+
+        # Case B: HID interface present or discrepancy detected -> Show Policy Action / Warning Dialog
+        action = popup.show_policy_action_popup(device_info, evaluation)
+        print(f"[INFO] User selected policy action: {action}")
+
+        if action == "ALLOW_BASE_ONLY":
+            if authorize_selected_interfaces(device, evaluation.base_allowed_if_nums):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    selected_category,
+                    evaluation.base_allowed_if_nums,
+                    claimed_codes,
+                )
+        elif action == "ALLOW_FULL":
+            if authorize_selected_interfaces(device, evaluation.full_allowed_if_nums):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    selected_category,
+                    evaluation.full_allowed_if_nums,
+                    claimed_codes,
+                )
+        elif action == "INSPECT_VM":
+            run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
+        else:
+            print("🚫 Gerät wird blockiert und ausgeworfen...")
+            eject_usb_device(device.sys_path)
 
 
 # ============================================================
-#                       USB LOGIC
+#                 VM HID LIVE INSPECTION PIPELINE
 # ============================================================
 
-def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str, device_info: dict = None):
+def run_vm_hid_inspection(
+    vid: str,
+    pid: str,
+    usb_device: pyudev.Device,
+    device_hash: str,
+    device_info: dict,
+    evaluation: Optional[PolicyEvaluation] = None,
+):
     """
-    Runs VM with HID live inspection:
-    - Overlay creation
-    - Start VM with live GTK display
-    - Virtio messaging
-    - Live HID inspection (inspect keystrokes safely)
-    - User decision (Authorize on host or Eject)
-    - Shutdown & Cleanup
+    Passes the USB device safely into the disposable Alpine Linux VM for live HID keystroke
+    inspection. The host never loads any interface driver during this process.
+    After observing the VM console, the user can decide whether to eject the device,
+    unlock only non-HID base interfaces (e.g. Mass Storage on a Composite USB stick),
+    or unlock the category's full interfaces.
     """
-
     global CURRENT_VM
-    result = ""
-    is_mass_storage = None
     vm = None
-
-    # Check if KVM is available
     kvm_available = os.path.exists("/dev/kvm")
-    timeout = 600 if kvm_available else 1200  # more time if no kvm
+    timeout = 600 if kvm_available else 1200
+
+    # Prepare device for QEMU usbfs passthrough (drivers_autoprobe=0, authorized=1, bConfigurationValue=1)
+    if not safe_authorize_device(usb_device.sys_path):
+        print("[ERROR] Could not prepare USB device for VM passthrough. Ejecting...")
+        eject_usb_device(usb_device.sys_path)
+        return
+
+    status_window = StatusWindow(device_info)
+    status_window.start()
 
     try:
         status_window.update("Creating VM overlay...")
         create_overlay()
+
         status_window.update("Starting VM with live display...")
         vm = start_vm(vid, pid, kvm_available)
         CURRENT_VM = vm
 
         status_window.update("Waiting for VM to finish booting...")
         message = wait_for_virtio_handshake(vm, vid, pid, status_window, timeout).strip()
+        print(f"[INFO] VM Handshake finished with message: {message}")
 
-        # Handle HID Live Inspector
-        if message == "HID_INSPECTOR_READY" or message.startswith("BAD_USB_CHECK") or message == "ok,False":
-            status_window.update("HID Live-Inspektion aktiv im VM-Fenster...")
-            time.sleep(1)
-            status_window.close()
+        status_window.update("HID Live-Inspection activ in VM window...")
+        time.sleep(0.5)
+        status_window.close()
 
-            info = device_info or {"vid": vid, "pid": pid, "vendor_name": "USB", "product_name": "Device"}
-            should_authorize = popup.show_hid_inspection_popup(info)
+        # Present host control dialog while user observes the live VM console
+        vm_decision = popup.show_hid_inspection_popup(device_info, evaluation)
 
-            if should_authorize:
-                print("[INFO] User approved device. Adding to whitelist and authorizing on host...")
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                manage_usb_ids.add_to_whitelist_file(device_hash)
-                authorize_and_trigger_usb_probe(usb_device)
-                print("[OK] Device authorized and available on host.")
-            else:
-                print("[INFO] User declined device or closed inspection. Ejecting USB device...")
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                eject_usb_device(usb_device.sys_path)
-            return
+        # Always de-authorize device on host BEFORE shutting down VM so returning device triggers no host drivers
+        kill_vm_and_cleanup_overlay(vm, usb_device)
 
-        status_window.update("Processing scan results...")
+        claimed_codes = [i.code_str for i in evaluation.all_interfaces] if evaluation else []
 
-        if "," in message:
-            result, is_mass_storage = message.split(',', 1)
+        if vm_decision is True or vm_decision == "ALLOW_FULL":
+            allowed_nums = (
+                evaluation.full_allowed_if_nums
+                if evaluation
+                else [i.interface_number for i in usb_policy.parse_device_descriptors(usb_device.sys_path)]
+            )
+            cat_name = evaluation.category if evaluation else usb_policy.CAT_KEYBOARD
+            print(f"[INFO] User approved device (Interfaces: {allowed_nums}). Binding allowed interfaces on host...")
+            if authorize_selected_interfaces(usb_device, allowed_nums):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    cat_name,
+                    allowed_nums,
+                    claimed_codes,
+                )
+                print("[OK] Device selectively authorized and available on host.")
+        elif vm_decision == "ALLOW_BASE_ONLY" and evaluation is not None:
+            allowed_nums = evaluation.base_allowed_if_nums
+            print(
+                f"[INFO] User approved ONLY non-HID base interfaces {allowed_nums} for {evaluation.category}. "
+                "HID interfaces remain strictly blocked!"
+            )
+            if authorize_selected_interfaces(usb_device, allowed_nums):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    evaluation.category,
+                    allowed_nums,
+                    claimed_codes,
+                )
+                print(f"[OK] Device available on host as {evaluation.category} (HID blocked).")
         else:
-            result = message
-            is_mass_storage = "False"
+            print("[INFO] User declined device or closed inspection. Ejecting USB device...")
+            eject_usb_device(usb_device.sys_path)
 
     except Exception as e:
-        print(f"[ERROR] Exception during VM creation: {e}")
+        print(f"[ERROR] Exception during VM HID inspection: {e}")
+        status_window.update(f"Exception during VM HID inspection: {e}")
+        time.sleep(2)
+        status_window.close()
         kill_vm_and_cleanup_overlay(vm, usb_device)
         eject_usb_device(usb_device.sys_path)
-        status_window.update("An exception occurred during scan. Closing application...")
-        time.sleep(3)
+
+
+def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str, device_info: dict = None):
+    """
+    Backward-compatible entry point for VM HID live inspection.
+    """
+    if status_window:
         status_window.close()
-        return
-
-    finally:
-        time.sleep(1)
-
-    if result == "fail":
-        status_window.update("Scan FAILED! Ejecting usb device...")
-        kill_vm_and_cleanup_overlay(vm, usb_device)
-        eject_usb_device(usb_device.sys_path)
-        time.sleep(3)
-        status_window.close()
-        return
-
-    if result == "ok":
-        if is_mass_storage == "False":
-            print("[Info] Device will be added to whitelist...")
-            status_window.update("Device is safe! Shutting down VM...")
-            kill_vm_and_cleanup_overlay(vm, usb_device)
-            status_window.update("Adding device to whitelist...")
-            manage_usb_ids.add_to_whitelist_file(device_hash)
-            status_window.update("Authorizing device on host...")
-            authorize_and_trigger_usb_probe(usb_device)
-            status_window.update("Device was successfully authorized and added to the whitelist!")
-            time.sleep(3)
-            status_window.close()
-            return
-
-        elif is_mass_storage == "True":
-            print("[Info] Device was marked as a mass storage device and will not be added to the whitelist")
-
-            status_window.update("Device is safe! Preparing for file copy...")
-            # ---------------- SECOND MESSAGE (USB SIZE) ----------------
-            status_window.update("Waiting for USB size information...")
-            real_usb_size_gb = wait_for_virtio(vm, timeout)
-            if not real_usb_size_gb.isdigit():
-                status_window.update("Error: Invalid USB size received from VM.")
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                eject_usb_device(usb_device.sys_path)
-                time.sleep(3)
-                status_window.close()
-                return
-
-            status_window.update(f"Preparing vUSB of size {real_usb_size_gb} GB...")
-            v_usb = VirtualUSBStick(image_path=VUSB_IMMAGE, size_mb=int(real_usb_size_gb) * 1024, qmp_socket=QMP_SOCKET,
-                                    device_id="vusb")
-            try:
-                v_usb.create(filesystem='vfat', label='USBeSafe')
-                v_usb.attach_to_vm()
-                status_window.update("vUSB attached to VM, waiting for copy…")
-            except Exception as e:
-                status_window.update(f"Error setting up vUSB: {e}")
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                eject_usb_device(usb_device.sys_path)
-                status_window.close()
-                return
-
-            # ---------------- WAIT FOR "copy_done" ----------------
-            status_window.update("Copying files to vUSB...")
-            msg = wait_for_virtio(vm, timeout)
-            if msg == "copy_done":
-                #time.sleep(100000) #debug sleep
-                status_window.update("Copy completed.")
-                time.sleep(2)
-                status_window.update("Detaching vUSB from VM...")
-                v_usb.detach_from_vm()
-                status_window.update("Shutting down VM…")
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                status_window.update("Mounting vUSB on host...")
-                v_usb.mount_on_host()
-                status_window.update(f"vUSB mounted on host at {v_usb.host_mount}")
-
-                if show_delete_vusb_popup(v_usb.host_mount):
-                    status_window.update("Cleaning up vUSB...")
-                    v_usb.unmount_from_host()
-                    os.remove(v_usb.image_path)
-                    status_window.update("Temporary vUSB image deleted.")
-                else:
-                    status_window.update("Temporary vUSB image kept.")
-
-                time.sleep(3)
-                status_window.close()
-                return
-            else:
-                status_window.update("Error: Unexpected message from VM.")
-                print("[ERROR] Unknown message while trying to wait for 'copy_done'")
-                time.sleep(3)
-                status_window.close()
-                kill_vm_and_cleanup_overlay(vm, usb_device)
-                eject_usb_device(usb_device.sys_path)
-                return
-
-        else:
-            print("[ERROR] Variable is_mass_storage is unknown")
-            status_window.update("Error: Invalid device type response from VM.")
-            time.sleep(2)
-            status_window.update("Shutting down VM...")
-            kill_vm_and_cleanup_overlay(vm, usb_device)
-            status_window.update("Ejecting USB device...")
-            eject_usb_device(usb_device.sys_path)
-            time.sleep(2)
-            status_window.close()
-            return
+    info = device_info or {"vid": vid, "pid": pid, "vendor_name": "USB", "product_name": "Device"}
+    run_vm_hid_inspection(vid, pid, usb_device, device_hash, info, evaluation=None)
 
 
 def eject_usb_device(device_path):
     """
-    Eject an usb device from the host system.
+    De-authorizes and ejects a USB device from the host system.
     :param device_path: The device's system path.
     """
+    try:
+        set_authorize_device(device_path, False)
+    except Exception:
+        pass
+
     try:
         usb_bus_id = os.path.basename(device_path)
         print(f"[INFO] Ejecting USB device from bus {usb_bus_id}...")
         remove_file = f"/sys/bus/usb/devices/{usb_bus_id}/remove"
         if os.path.exists(remove_file):
-            with open(remove_file, 'w') as f:
-                f.write('1')
+            with open(remove_file, "w") as f:
+                f.write("1")
             print(f"[INFO] USB device {device_path} ejected successfully")
         else:
-            print(f"[ERROR] Could not eject USB device at {remove_file}. Is the device still plugged in?")
+            print(f"[WARN] Could not eject USB device at {remove_file}. Is the device still plugged in?")
 
     except PermissionError:
         print("[ERROR] You need sudo rights to eject USB device.")
@@ -849,11 +976,10 @@ def kill_vm_and_cleanup_overlay(vm, device: pyudev.Device):
         print("[INFO] Success, cleaning up...")
     cleanup_overlay()
     print("[INFO] Done")
-    time.sleep(3)  # <-- IS IMPORTANT
+    time.sleep(2)
 
 
 def is_bad_usb_protection_active() -> bool:
-    # load usbesafe config file and extract necessary keys
     usbesafe_config = check_and_load_bad_usb_config.load_usbesafe_config()
     is_active: bool = usbesafe_config.get(check_and_load_bad_usb_config.BAD_USB_PROTECTION, 0)
     return is_active
@@ -893,7 +1019,7 @@ def restore_system_state():
     except Exception as e:
         print(f"[CLEANUP] Error restoring driver_autoprobe: {e}")
 
-    # 3. Re-enable USB authorized_default for all root hubs
+    # 3. Re-enable USB authorized_default (and interface_authorized_default) for all root hubs
     try:
         set_usb_default_authorization(True)
     except Exception as e:
@@ -948,7 +1074,7 @@ def setup_signal_handlers():
 # ============================================================
 
 def main():
-    print("=== USBeSafe Daemon, Production Mode ===")
+    print("=== SafeSpaceUSB Daemon (User-Space GoodUSB & VM HID Inspector) ===")
 
     # Setup cleanup hooks on exit and signals (SIGINT, SIGTERM, etc.)
     setup_signal_handlers()
@@ -958,10 +1084,10 @@ def main():
         return
 
     try:
-        # Disable 'authorized_default' values on all usb bus systems
+        # Disable 'authorized_default' values on all usb bus systems and disable drivers_autoprobe
         set_usb_default_authorization(False)
         set_usb_autoprobe(False)
-        disable_udisks2_service()  # disable and mask udisks2 to disable automount
+        disable_udisks2_service()
         handle_add_usb()
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user (KeyboardInterrupt).")
@@ -970,7 +1096,6 @@ def main():
         raise
     finally:
         restore_system_state()
-
 
 
 if __name__ == "__main__":

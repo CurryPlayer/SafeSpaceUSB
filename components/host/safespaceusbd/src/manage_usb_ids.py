@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import time
 import requests
@@ -16,6 +17,8 @@ FILES_DIR = os.path.join(PROJECT_ROOT, "files")
 USB_IDS_FILEPATH = os.path.join(FILES_DIR, "usb.ids")
 # define the full path to the whitelist.txt file
 WHITELIST_FILEPATH = os.path.join(FILES_DIR, "whitelist.txt")
+# define the full path to the structured policy database (GoodUSB device policies)
+POLICY_DB_FILEPATH = os.path.join(FILES_DIR, "whitelist_policies.json")
 
 USB_IDS_URL = "http://www.linux-usb.org/usb.ids.gz"
 DOWNLOAD_THRESHOLD_SECONDS = 7 * 24 * 60 * 60  # 7 days in seconds
@@ -253,6 +256,98 @@ def add_to_whitelist_file(device_hash: str):
     except IOError as e:
         print(f"[Error] Error while writing to the whitelist: {e}")
         return False
+
+
+def load_policy_db() -> dict:
+    """Loads the GoodUSB-style device policy database from files/whitelist_policies.json."""
+    create_whitelist_file()
+    if not os.path.exists(POLICY_DB_FILEPATH):
+        return {}
+    try:
+        with open(POLICY_DB_FILEPATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception as e:
+        print(f"[WARN] Could not read policy database '{POLICY_DB_FILEPATH}': {e}")
+        return {}
+
+
+def get_device_policy(device_hash: str) -> dict | None:
+    """Returns the saved policy entry for device_hash, or None if not found."""
+    if not device_hash:
+        return None
+    db = load_policy_db()
+    return db.get(device_hash)
+
+
+def save_device_policy(
+    device_hash: str,
+    device_info: dict,
+    category: str,
+    allowed_interface_numbers: list[int],
+    claimed_interfaces: list[str],
+) -> bool:
+    """
+    Saves a device's user-approved category and allowed interface numbers in the policy database,
+    and also records its hash in whitelist.txt.
+    """
+    if not device_hash:
+        return False
+
+    create_whitelist_file()
+    db = load_policy_db()
+
+    db[device_hash] = {
+        "vid": device_info.get("vid", "Unknown"),
+        "pid": device_info.get("pid", "Unknown"),
+        "vendor_name": device_info.get("vendor_name", "Unknown"),
+        "product_name": device_info.get("product_name", "Unknown"),
+        "serial": device_info.get("serial", "N/A"),
+        "category": category,
+        "allowed_interface_numbers": sorted(list(set(allowed_interface_numbers))),
+        "claimed_interfaces": list(claimed_interfaces),
+        "updated_at": int(time.time()),
+    }
+
+    try:
+        with open(POLICY_DB_FILEPATH, "w", encoding="utf-8") as f:
+            json.dump(db, f, indent=2, ensure_ascii=False)
+        add_to_whitelist_file(device_hash)
+        print(
+            f"[Info] Saved device policy for {device_hash} "
+            f"(Category: {category}, Allowed Interfaces: {allowed_interface_numbers})"
+        )
+        return True
+    except Exception as e:
+        print(f"[Error] Could not save policy database '{POLICY_DB_FILEPATH}': {e}")
+        return False
+
+
+def remove_device_policy(device_hash: str) -> bool:
+    """Removes a device from the policy database and whitelist.txt."""
+    if not device_hash:
+        return False
+
+    db = load_policy_db()
+    if device_hash in db:
+        del db[device_hash]
+        try:
+            with open(POLICY_DB_FILEPATH, "w", encoding="utf-8") as f:
+                json.dump(db, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"[WARN] Could not update policy DB: {e}")
+
+    if os.path.exists(WHITELIST_FILEPATH):
+        try:
+            with open(WHITELIST_FILEPATH, "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f if line.strip() and line.strip() != device_hash]
+            with open(WHITELIST_FILEPATH, "w", encoding="utf-8") as f:
+                for line in lines:
+                    f.write(line + "\n")
+        except Exception as e:
+            print(f"[WARN] Could not update whitelist.txt: {e}")
+
+    return True
 
 
 # main function just for testing

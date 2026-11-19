@@ -106,7 +106,8 @@ def print_to_screens(text: str, newline: bool = True):
 
 def get_ev_key_input_devices(vid: str, pid: str) -> list[InputDevice]:
     """
-    Returns keyboard devices matching the passed VID/PID.
+    Returns all EV_KEY-capable input devices matching the passed VID/PID,
+    and logs whether each device claims full keyboard capabilities or only media/mouse buttons.
     """
     vid_int = int(vid, 16)
     pid_int = int(pid, 16)
@@ -120,10 +121,17 @@ def get_ev_key_input_devices(vid: str, pid: str) -> list[InputDevice]:
                 caps_dict = device.capabilities()
                 if EV_KEY in caps_dict:
                     caps = set(caps_dict[EV_KEY])
-                    if any(key in caps for key in RELEVANT_KEYBOARD_KEYS):
-                        print_to_screens(f"[+] Found keyboard input device: {device.name} ({device.path})")
-                        key_input_devices.append(device)
-                        continue
+                    has_kb_keys = any(key in caps for key in RELEVANT_KEYBOARD_KEYS)
+                    if has_kb_keys:
+                        print_to_screens(
+                            f"[!] Found KEYBOARD-capable input device: {device.name} ({device.path})"
+                        )
+                    else:
+                        print_to_screens(
+                            f"[+] Found button/media input device (no A-Z keyboard keys): {device.name} ({device.path})"
+                        )
+                    key_input_devices.append(device)
+                    continue
             device.close()
         except Exception:
             continue
@@ -145,8 +153,8 @@ def start_hid_inspector(vid: str, pid: str) -> bool:
         time.sleep(0.05)
 
     if not devices:
-        print_to_screens("[!] No keyboard capabilities found for this device.")
-        host_communication.send_to_host("ok,False")
+        print_to_screens("[!] No EV_KEY input capabilities found for this HID device.")
+        host_communication.send_to_host("HID_INSPECTOR_READY")
         return True
 
     # Grab devices to protect VM shell from command execution
