@@ -13,7 +13,7 @@ While **GoodUSB (2015)** required Linux kernel modifications to mediate USB enum
 
 - **Zero-Trust USB Interception** — Disables `authorized_default` (`0`) on all USB root hubs and sets `/sys/bus/usb/drivers_autoprobe` to `0` so newly connected USB devices cannot load any drivers automatically.
 - **Pre-Driver Descriptor Parsing** — Reads raw binary USB descriptors directly from `/sys/bus/usb/devices/<dev>/descriptors` while the device is still unauthorized (`authorized = 0`), revealing every requested USB interface (`Mass Storage`, `HID`, `Audio`, `Video`, etc.) before any kernel driver is loaded.
-- **User-Expectation Policy Engine (GoodUSB Principle)** — Prompts the user to classify the connected device (`USB-Stick`, `Tastatur`, `Maus`, `Headset`, `Mikrofon`, `Webcam`) and compares the expected interfaces against the device's claimed interfaces.
+- **User-Expectation Policy Engine (GoodUSB Principle)** — Prompts the user to classify the connected device (`USB Stick`, `Keyboard`, `Mouse`, `Headset`, `Microphone`, `Webcam`) and compares the expected interfaces against the device's claimed interfaces.
 - **Selective Per-Interface Enforcement (Composite Devices)** — Locks disallowed interfaces (such as a covert HID interface on a USB flash drive) at the kernel level via `<interface>/authorized = 0` and selectively triggers `/sys/bus/usb/drivers_probe` **only** for the permitted interfaces (e.g., `usb-storage` only).
 - **Isolated VM Live HID Inspection** — Passes suspicious or HID-capable devices into a disposable Alpine Linux QEMU/KVM VM (no network, ephemeral overlay) via QMP hotplug after a VirtIO boot handshake. Inside the VM, `evdev.grab()` blocks shell execution and displays all keystrokes live on the VM console.
 - **Policy-Based Device Recognition & Spoofing Detection** — Remembers approved device categories and allowed interface numbers in `files/whitelist_policies.json`, asks for brief user confirmation on reconnect, and raises a spoofing warning if a known device suddenly requests different/new interfaces.
@@ -34,7 +34,7 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
   - Manages the disposable Alpine QEMU/KVM VM, VirtIO handshake (`VM_READY` → QMP `usb-host` hotplug), and cleanup
 - **`usb_policy.py`** — User-space descriptor parser & GoodUSB policy engine
   - Parses `/sys/bus/usb/devices/<dev>/descriptors` while `authorized = 0`
-  - Evaluates device interfaces against the 6 supported categories (`USB-Stick`, `Tastatur`, `Maus`, `Headset`, `Mikrofon`, `Webcam`)
+  - Evaluates device interfaces against the 6 supported categories (`USB Stick`, `Keyboard`, `Mouse`, `Headset`, `Microphone`, `Webcam`)
 - **`popup.py`** — English YAD GUI dialogs
   - Device category selection dialog (showing metadata and all claimed interfaces)
   - BadUSB discrepancy warnings, Headset/Mouse/Keyboard HID action dialogs, and VM live inspection controls
@@ -188,11 +188,11 @@ sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host
 
 1. **Interception & Descriptor Inspection**: `host_daemon.py` intercepts the device while `authorized = 0` and `drivers_autoprobe = 0` and parses all requested USB interfaces from `/sys/bus/usb/devices/<dev>/descriptors`.
 2. **Device Selection (New Device)**: A dialog displays the device metadata and requested interfaces (highlighting HID interfaces) and asks you to select what you plugged in:
-   - **USB-Stick**: Allows only Mass Storage (`0x08`). If an HID interface (`0x03`) is also present, a BadUSB warning appears allowing you to **Inspect in VM**, **Allow as USB-Stick Only (No HID)** (binds `usb-storage` on host while keeping HID locked at `authorized = 0`), or **Block & Eject**.
-   - **Tastatur**: Offers to **Inspect in VM** first or **Authorize Directly on Host**.
-   - **Maus**: Pure Boot-Mouse (`03:01:02`) is allowed directly; if an additional Keyboard/Generic HID interface is present, it can only be enabled **after VM inspection** (or you can immediately allow the pure mouse interface only).
-   - **Headset**: Pure Audio (`0x01`) is allowed directly; if an HID interface (`0x03`) is present, you can choose between **Inspect in VM**, **Allow Directly (Audio + HID)**, **Audio Only (Block HID)**, or **Block & Eject**.
-   - **Mikrofon / Webcam**: Allows Audio (`0x01`) / Video (`0x0e`) and warns on unexpected HID interfaces.
+   - **USB Stick**: Allows only Mass Storage (`0x08`). If an HID interface (`0x03`) is also present, a BadUSB warning appears allowing you to **Inspect in VM**, **Allow as USB Stick Only (No HID)** (binds `usb-storage` on host while keeping HID locked at `authorized = 0`), or **Block and Eject**.
+   - **Keyboard**: Offers to **Inspect in VM** first or **Authorize Directly on Host**.
+   - **Mouse**: Pure Boot-Mouse (`03:01:02`) is allowed directly; if an additional Keyboard/Generic HID interface is present, it can only be enabled **after VM inspection** (or you can immediately allow the pure mouse interface only).
+   - **Headset**: Pure Audio (`0x01`) is allowed directly; if an HID interface (`0x03`) is present, you can choose between **Inspect in VM**, **Allow Directly (Audio + HID)**, **Audio Only (Block HID)**, or **Block and Eject**.
+   - **Microphone / Webcam**: Allows Audio (`0x01`) / Video (`0x0e`) and warns on unexpected HID interfaces.
 3. **VM Live HID Inspection**: When inspecting in the VM, QEMU launches with a GTK window, waits for `VM_READY`, hotplugs the USB device via QMP, and displays all keystrokes safely in real time via `evdev.grab()`. A host control popup lets you decide whether to eject or selectively authorize the device afterwards.
 4. **Known Devices**: On subsequent connections, a brief GoodUSB confirmation popup asks you to confirm the device before binding only its saved allowed interfaces. If the device suddenly claims different interfaces, a spoofing warning is raised.
 5. **Graceful Exit**: Pressing `Ctrl+C` (or sending `SIGTERM`) automatically stops any running VM, removes the temporary overlay, and restores `drivers_autoprobe = 1`, `authorized_default = 1`, and `interface_authorized_default = 1`.

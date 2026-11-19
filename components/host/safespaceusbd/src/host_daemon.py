@@ -362,9 +362,9 @@ def wait_for_virtio_handshake(vm, vid, pid, status_window, timeout=600):
                         continue
                     print(f"[VM → HOST] {msg}")
                     if msg == "VM_READY":
-                        status_window.update("VM bereit! USB-Gerät wird sicher durchgereicht...")
+                        status_window.update("VM ready! Attaching USB device safely...")
                         attach_usb_host_via_qmp(vid, pid)
-                        status_window.update("Warte auf HID Live-Inspektor in der VM...")
+                        status_window.update("Waiting for HID Live Inspector inside VM...")
                     else:
                         return msg
 
@@ -823,7 +823,7 @@ def handle_add_usb():
         elif action == "INSPECT_VM":
             run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
         else:
-            print("🚫 Gerät wird blockiert und ausgeworfen...")
+            print("🚫 Blocking and ejecting device...")
             eject_usb_device(device.sys_path)
 
 
@@ -872,7 +872,7 @@ def run_vm_hid_inspection(
         message = wait_for_virtio_handshake(vm, vid, pid, status_window, timeout).strip()
         print(f"[INFO] VM Handshake finished with message: {message}")
 
-        status_window.update("HID Live-Inspection activ in VM window...")
+        status_window.update("HID Live Inspection active in VM window...")
         time.sleep(0.5)
         status_window.close()
 

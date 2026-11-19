@@ -19,11 +19,11 @@ from typing import List, Optional, Tuple
 #                    DEVICE CATEGORIES
 # ============================================================
 
-CAT_USB_STICK = "USB-Stick"
-CAT_KEYBOARD = "Tastatur"
-CAT_MOUSE = "Maus"
+CAT_USB_STICK = "USB Stick"
+CAT_KEYBOARD = "Keyboard"
+CAT_MOUSE = "Mouse"
 CAT_HEADSET = "Headset"
-CAT_MICROPHONE = "Mikrofon"
+CAT_MICROPHONE = "Microphone"
 CAT_WEBCAM = "Webcam"
 
 ALL_CATEGORIES = [
@@ -102,52 +102,52 @@ class USBInterfaceInfo:
 
     @property
     def human_name(self) -> str:
-        """Returns a human-readable German description of the interface class/protocol."""
+        """Returns a human-readable English description of the interface class/protocol."""
         cls = self.interface_class
         sub = self.interface_subclass
         prot = self.interface_protocol
 
         if cls == USB_CLASS_MASS_STORAGE:
-            return "Mass Storage (USB-Speicher)"
+            return "Mass Storage (USB Storage)"
         elif cls == USB_CLASS_HID:
             if prot == 0x01:
-                return "HID - Tastatur (Keyboard)"
+                return "HID - Keyboard"
             elif prot == 0x02:
-                return "HID - Maus (Mouse)"
+                return "HID - Mouse"
             else:
-                return "HID - Eingabegerät (Generisch / Tasten-fähig)"
+                return "HID - Input Device (Generic / Key-capable)"
         elif cls == USB_CLASS_AUDIO:
             if sub == 0x01:
-                return "Audio - Steuerung (Audio Control)"
+                return "Audio - Control"
             elif sub == 0x02:
-                return "Audio - Streaming (Ton Ein-/Ausgabe)"
+                return "Audio - Streaming (Audio I/O)"
             elif sub == 0x03:
                 return "Audio - MIDI"
             return "Audio"
         elif cls == USB_CLASS_VIDEO:
             if sub == 0x01:
-                return "Video - Steuerung (Video Control)"
+                return "Video - Control"
             elif sub == 0x02:
                 return "Video - Streaming (Webcam)"
             return "Video / Webcam"
         elif cls == USB_CLASS_COMM:
-            return "Kommunikation / Netzwerk / Seriell (CDC Control)"
+            return "Communication / Network / Serial (CDC Control)"
         elif cls == USB_CLASS_CDC_DATA:
-            return "Kommunikations-Daten (CDC Data)"
+            return "Communication Data (CDC Data)"
         elif cls == USB_CLASS_HUB:
-            return "USB-Hub"
+            return "USB Hub"
         elif cls == USB_CLASS_PRINTER:
-            return "Drucker"
+            return "Printer"
         elif cls == USB_CLASS_IMAGE:
-            return "Kamera / Bildgerät (PTP/MTP)"
+            return "Camera / Imaging Device (PTP/MTP)"
         elif cls == USB_CLASS_CSCID:
-            return "Smartcard / Security Token (CCID)"
+            return "Smart Card / Security Token (CCID)"
         elif cls == USB_CLASS_WIRELESS:
-            return "Funk / Bluetooth Controller"
+            return "Wireless / Bluetooth Controller"
         elif cls == USB_CLASS_VENDOR_SPEC:
-            return "Herstellerspezifisch (Vendor Specific)"
+            return "Vendor Specific"
         else:
-            return f"USB-Klasse 0x{cls:02x}"
+            return f"USB Class 0x{cls:02x}"
 
 
 # ============================================================
@@ -307,18 +307,19 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
         if hid_ifaces or not storage_nums:
             if hid_ifaces and storage_nums:
                 msg = (
-                    "Achtung (Composite-Gerät / BadUSB-Verdacht): Du hast 'USB-Stick' ausgewählt, "
-                    "aber das Gerät fordert zusätzlich zum Speicher-Interface auch ein HID-Interface "
-                    "(Tastatur/Maus) an!"
+                    "Warning (Composite Device / Suspected BadUSB): You selected 'USB Stick', "
+                    "but the device requests an HID interface (keyboard/mouse) in addition to "
+                    "the mass storage interface!"
                 )
             elif hid_ifaces and not storage_nums:
                 msg = (
-                    "Akute BadUSB-Warnung: Du hast 'USB-Stick' ausgewählt, aber das Gerät besitzt "
-                    "gar kein Speicher-Interface (0x08), sondern gibt sich als HID-Eingabegerät (0x03) aus!"
+                    "Critical BadUSB Warning: You selected 'USB Stick', but the device does not "
+                    "provide a mass storage interface (0x08) at all — instead it claims to be an "
+                    "HID input device (0x03)!"
                 )
             else:
                 msg = (
-                    "Das Gerät besitzt kein Mass-Storage-Interface (0x08), das zu einem USB-Stick passt."
+                    "The device does not provide a Mass Storage interface (0x08) matching a USB stick."
                 )
 
             return PolicyEvaluation(
@@ -341,10 +342,10 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=storage_nums,
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=[],
-            reason_message="Reines Mass-Storage-Gerät erkannt.",
+            reason_message="Pure Mass Storage device detected.",
         )
 
-    # 2. Tastatur (HID allowed, non-HID blocked)
+    # 2. Keyboard (HID allowed, non-HID blocked)
     elif category == CAT_KEYBOARD:
         hid_nums = [i.interface_number for i in interfaces if i.is_hid]
         blocked_nums = [i.interface_number for i in interfaces if not i.is_hid]
@@ -358,7 +359,7 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
                 full_allowed_if_nums=[],
                 blocked_if_nums=blocked_nums,
                 suspicious_hid_interfaces=[],
-                reason_message="Du hast 'Tastatur' gewählt, aber das Gerät besitzt kein HID-Interface (0x03).",
+                reason_message="You selected 'Keyboard', but the device does not provide an HID interface (0x03).",
             )
 
         return PolicyEvaluation(
@@ -369,10 +370,10 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=hid_nums,
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=hid_ifaces,
-            reason_message="Das Gerät möchte den HID-Treiber (Tastatur) laden.",
+            reason_message="The device wants to load the HID driver (Keyboard).",
         )
 
-    # 3. Maus (Boot-Mouse 03:xx:02 allowed; Keyboard/Generic HID only after VM inspection!)
+    # 3. Mouse (Boot-Mouse 03:xx:02 allowed; Keyboard/Generic HID only after VM inspection!)
     elif category == CAT_MOUSE:
         pure_mouse_nums = [i.interface_number for i in interfaces if i.is_pure_mouse_hid]
         kb_or_generic_hid = [i for i in interfaces if i.is_keyboard_or_generic_hid]
@@ -388,14 +389,14 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
                 full_allowed_if_nums=[],
                 blocked_if_nums=blocked_non_hid,
                 suspicious_hid_interfaces=[],
-                reason_message="Du hast 'Maus' gewählt, aber das Gerät besitzt kein HID-Interface (0x03).",
+                reason_message="You selected 'Mouse', but the device does not provide an HID interface (0x03).",
             )
 
         if kb_or_generic_hid:
             msg = (
-                "Die angeschlossene Maus fordert zusätzlich ein Keyboard-/Generisches HID-Interface an "
-                "(z. B. für Seitentasten/Makros oder als BadUSB). Dieses Interface darf erst nach "
-                "einer Überprüfung in der VM freigegeben werden."
+                "The connected mouse requests an additional Keyboard/Generic HID interface "
+                "(e.g. for side buttons/macros or as a BadUSB). This interface may only be "
+                "authorized after inspection in the VM."
             )
             return PolicyEvaluation(
                 category=category,
@@ -416,7 +417,7 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=pure_mouse_nums,
             blocked_if_nums=blocked_non_hid,
             suspicious_hid_interfaces=[],
-            reason_message="Reines Maus-Interface (03:01:02) erkannt.",
+            reason_message="Pure Mouse interface (03:01:02) detected.",
         )
 
     # 4. Headset (Audio 0x01; if HID 0x03 present -> ask user whether to inspect in VM or allow)
@@ -434,14 +435,14 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
                 full_allowed_if_nums=[],
                 blocked_if_nums=[i.interface_number for i in interfaces],
                 suspicious_hid_interfaces=hid_ifaces,
-                reason_message="Du hast 'Headset' gewählt, aber das Gerät besitzt kein Audio-Interface (0x01)!",
+                reason_message="You selected 'Headset', but the device does not provide an Audio interface (0x01)!",
             )
 
         if hid_ifaces:
             msg = (
-                "Das Headset fordert neben Audio-Interfaces auch ein HID-Interface (z. B. für "
-                "Lautstärketasten oder als potenzielles BadUSB) an. Möchtest du das Gerät wegen "
-                "des HID-Interfaces in der VM überprüfen oder direkt freigeben?"
+                "The headset requests an HID interface in addition to Audio interfaces "
+                "(e.g. for volume buttons or as a potential BadUSB). Would you like to inspect "
+                "the device in the VM because of the HID interface, or authorize it directly?"
             )
             return PolicyEvaluation(
                 category=category,
@@ -462,10 +463,10 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=audio_nums,
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=[],
-            reason_message="Reines Audio-Headset ohne HID erkannt.",
+            reason_message="Pure Audio headset without HID detected.",
         )
 
-    # 5. Mikrofon (Audio 0x01; warn on HID 0x03)
+    # 5. Microphone (Audio 0x01; warn on HID 0x03)
     elif category == CAT_MICROPHONE:
         audio_nums = [i.interface_number for i in interfaces if i.interface_class == USB_CLASS_AUDIO]
         hid_nums = [i.interface_number for i in interfaces if i.is_hid]
@@ -474,16 +475,16 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
         if hid_ifaces or not audio_nums:
             if hid_ifaces and audio_nums:
                 msg = (
-                    "Achtung: Du hast 'Mikrofon' gewählt, aber das Gerät fordert zusätzlich zum "
-                    "Audio-Interface auch ein HID-Interface (0x03) an!"
+                    "Warning: You selected 'Microphone', but the device also requests an "
+                    "HID interface (0x03) in addition to Audio!"
                 )
             elif hid_ifaces and not audio_nums:
                 msg = (
-                    "Akute BadUSB-Warnung: Du hast 'Mikrofon' gewählt, aber das Gerät besitzt "
-                    "kein Audio-Interface (0x01), sondern fordert ein HID-Interface (0x03) an!"
+                    "Critical BadUSB Warning: You selected 'Microphone', but the device does not "
+                    "provide an Audio interface (0x01) — instead it requests an HID interface (0x03)!"
                 )
             else:
-                msg = "Das Gerät besitzt kein Audio-Interface (0x01) für ein Mikrofon."
+                msg = "The device does not provide an Audio interface (0x01) for a microphone."
 
             return PolicyEvaluation(
                 category=category,
@@ -504,7 +505,7 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=audio_nums,
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=[],
-            reason_message="Reines Audio-Mikrofon ohne HID erkannt.",
+            reason_message="Pure Audio microphone without HID detected.",
         )
 
     # 6. Webcam (Video 0x0e + optional Audio 0x01; warn on HID 0x03)
@@ -520,16 +521,16 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
         if hid_ifaces or not video_nums:
             if hid_ifaces and video_nums:
                 msg = (
-                    "Achtung: Du hast 'Webcam' gewählt, aber das Gerät fordert zusätzlich ein "
-                    "HID-Interface (Tastatur/Maus) an!"
+                    "Warning: You selected 'Webcam', but the device also requests an "
+                    "HID interface (keyboard/mouse)!"
                 )
             elif hid_ifaces and not video_nums:
                 msg = (
-                    "Akute BadUSB-Warnung: Du hast 'Webcam' gewählt, aber das Gerät besitzt "
-                    "kein Video-Interface (0x0e), sondern fordert ein HID-Interface (0x03) an!"
+                    "Critical BadUSB Warning: You selected 'Webcam', but the device does not "
+                    "provide a Video interface (0x0e) — instead it requests an HID interface (0x03)!"
                 )
             else:
-                msg = "Das Gerät besitzt kein Video-Interface (0x0e) für eine Webcam."
+                msg = "The device does not provide a Video interface (0x0e) for a webcam."
 
             return PolicyEvaluation(
                 category=category,
@@ -550,7 +551,7 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             full_allowed_if_nums=cam_allowed_nums,
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=[],
-            reason_message="Webcam ohne HID-Interfaces erkannt.",
+            reason_message="Webcam without HID interfaces detected.",
         )
 
     # Unknown category fallback
@@ -562,14 +563,14 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
         full_allowed_if_nums=[],
         blocked_if_nums=[i.interface_number for i in interfaces],
         suspicious_hid_interfaces=hid_ifaces,
-        reason_message=f"Unbekannte Gerätekategorie: {category}",
+        reason_message=f"Unknown device category: {category}",
     )
 
 
 def format_interfaces_for_display(interfaces: List[USBInterfaceInfo]) -> str:
     """Formats a list of USBInterfaceInfo objects for console or YAD markup display."""
     if not interfaces:
-        return "Keine Interfaces erkannt"
+        return "No interfaces detected"
     lines = []
     for iface in interfaces:
         lines.append(f"Interface #{iface.interface_number} [{iface.code_str}]: {iface.human_name}")
