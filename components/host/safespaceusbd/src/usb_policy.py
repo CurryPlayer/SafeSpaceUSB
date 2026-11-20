@@ -25,6 +25,7 @@ CAT_MOUSE = "Mouse"
 CAT_HEADSET = "Headset"
 CAT_MICROPHONE = "Microphone"
 CAT_WEBCAM = "Webcam"
+CAT_OTHER_ALL = "Other Device (Allow All Interfaces)"
 
 ALL_CATEGORIES = [
     CAT_USB_STICK,
@@ -33,14 +34,16 @@ ALL_CATEGORIES = [
     CAT_HEADSET,
     CAT_MICROPHONE,
     CAT_WEBCAM,
+    CAT_OTHER_ALL,
 ]
 
 # Policy evaluation case types
 CASE_CLEAN_DIRECT = "CLEAN_DIRECT"
-CASE_DISCREPANCY_HID = "DISCREPANCY_HID"          # Fall A: Unexpected HID interface or missing category interface
+CASE_DISCREPANCY_HID = "DISCREPANCY_HID"          # Unexpected HID interface or missing category interface
 CASE_HEADSET_WITH_HID = "HEADSET_WITH_HID"        # Headset with additional HID interface
 CASE_MOUSE_WITH_KB_HID = "MOUSE_WITH_KB_HID"      # Mouse with additional Keyboard/Generic HID interface
 CASE_KEYBOARD_HID = "KEYBOARD_HID"                # Keyboard (HID device)
+CASE_OTHER_ALL_INTERFACES = "OTHER_ALL_INTERFACES"  # Custom/Other device requesting all interfaces (high risk)
 
 
 # ============================================================
@@ -552,6 +555,25 @@ def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> Policy
             blocked_if_nums=blocked_nums,
             suspicious_hid_interfaces=[],
             reason_message="Webcam without HID interfaces detected.",
+        )
+
+    # 7. Other / Custom Device (Allow ALL requested interfaces - high risk, requires extra warning)
+    elif category == CAT_OTHER_ALL:
+        all_nums = [i.interface_number for i in interfaces]
+        msg = (
+            "You selected to authorize ALL requested interfaces of this device without class "
+            "restrictions.\nIf this device contains malicious firmware (BadUSB), it could load "
+            "dangerous drivers (such as HID keyboard or network interfaces) and compromise your host!"
+        )
+        return PolicyEvaluation(
+            category=category,
+            case_type=CASE_OTHER_ALL_INTERFACES,
+            all_interfaces=interfaces,
+            base_allowed_if_nums=[],
+            full_allowed_if_nums=all_nums,
+            blocked_if_nums=[],
+            suspicious_hid_interfaces=hid_ifaces,
+            reason_message=msg,
         )
 
     # Unknown category fallback

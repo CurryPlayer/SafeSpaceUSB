@@ -35,6 +35,8 @@ from usb_policy import (
     CASE_HEADSET_WITH_HID,
     CASE_KEYBOARD_HID,
     CASE_MOUSE_WITH_KB_HID,
+    CASE_OTHER_ALL_INTERFACES,
+    CAT_OTHER_ALL,
     CAT_USB_STICK,
     PolicyEvaluation,
     USBInterfaceInfo,
@@ -127,6 +129,7 @@ def show_device_selection_popup(
         usb_policy.CAT_HEADSET: "Allows Audio (0x01) – for HID, choose between VM inspection or direct approval",
         usb_policy.CAT_MICROPHONE: "Allows Audio (0x01) – blocks unexpected HID",
         usb_policy.CAT_WEBCAM: "Allows Video (0x0e) and Audio (0x01) – strictly blocks HID",
+        usb_policy.CAT_OTHER_ALL: "Allows ALL requested interfaces – High Risk (requires extra confirmation)",
     }
 
     cmd = [
@@ -135,9 +138,8 @@ def show_device_selection_popup(
         "--radiolist",
         "--title=SafeSpaceUSB - Device Selection (GoodUSB Principle)",
         f"--text={message}",
-        "--width=680",
-        "--height=480",
-        "--center",
+        "--width=700",
+        "--height=520",
         "--on-top",
         "--column=Select:RD",
         "--column=Device Type:TEXT",
@@ -205,7 +207,6 @@ def show_known_device_confirmation_popup(
         "--title=SafeSpaceUSB - Confirm Known USB Device",
         f"--text={message}",
         "--width=620",
-        "--center",
         "--on-top",
         "--buttons-layout=center",
         "--button=No / Eject:1",
@@ -262,7 +263,6 @@ def show_anomaly_warning_popup(
         "--title=SafeSpaceUSB - BadUSB Spoofing Warning!",
         f"--text={message}",
         "--width=650",
-        "--center",
         "--on-top",
         "--buttons-layout=center",
         "--button=Eject Immediately:1",
@@ -291,20 +291,21 @@ def show_policy_action_popup(
     evaluation: PolicyEvaluation,
 ) -> str:
     """
-    Displays the appropriate follow-up dialog when an HID interface is involved
-    or when there is a discrepancy between the user's chosen category and claimed interfaces.
+    Displays the appropriate follow-up dialog when an HID interface is involved,
+    when there is a discrepancy between the user's chosen category and claimed interfaces,
+    or when the user chose the high-risk "Allow All Interfaces" option.
 
     Returns one of:
         "INSPECT_VM"      -> Boot VM and inspect HID input live
         "ALLOW_BASE_ONLY" -> Authorize ONLY non-HID / pure-mouse interfaces on host, block HID
-        "ALLOW_FULL"      -> Authorize category interfaces including HID on host
+        "ALLOW_FULL"      -> Authorize category interfaces (or all interfaces for CAT_OTHER_ALL) on host
         "EJECT"           -> Do not authorize, eject device
     """
     header = _format_device_header_markup(device_info, evaluation.all_interfaces)
     cat_esc = _esc(evaluation.category)
     reason_esc = _esc(evaluation.reason_message)
 
-    # --- Case 1: Discrepancy / Fall A (e.g. USB-Stick / Webcam / Microphone with HID) ---
+    # --- Case 1: Discrepancy / Unexpected HID (e.g. USB Stick / Webcam / Microphone with HID) ---
     if evaluation.case_type == CASE_DISCREPANCY_HID:
         message = (
             "<span foreground='#d9534f' size='large' weight='bold'>"
@@ -324,7 +325,6 @@ def show_policy_action_popup(
             "--title=SafeSpaceUSB - BadUSB Warning (Unexpected Interface)",
             f"--text={message}",
             "--width=650",
-            "--center",
             "--on-top",
             "--buttons-layout=center",
             "--button=Block and Eject:1",
@@ -361,7 +361,6 @@ def show_policy_action_popup(
             "--title=SafeSpaceUSB - Headset with HID Interface",
             f"--text={message}",
             "--width=650",
-            "--center",
             "--on-top",
             "--buttons-layout=center",
             "--button=Block and Eject:1",
@@ -399,7 +398,6 @@ def show_policy_action_popup(
             "--title=SafeSpaceUSB - Mouse with Keyboard Interface",
             f"--text={message}",
             "--width=650",
-            "--center",
             "--on-top",
             "--buttons-layout=center",
             "--button=Block and Eject:1",
@@ -434,7 +432,6 @@ def show_policy_action_popup(
             "--title=SafeSpaceUSB - Keyboard / HID Inspection",
             f"--text={message}",
             "--width=640",
-            "--center",
             "--on-top",
             "--buttons-layout=center",
             "--button=Block and Eject:1",
@@ -452,6 +449,41 @@ def show_policy_action_popup(
             print(f"⚠️ Error in keyboard popup: {e}")
             return "EJECT"
 
+    # --- Case 5: Other / Custom Device (Allow ALL interfaces - High Risk warning) ---
+    elif evaluation.case_type == CASE_OTHER_ALL_INTERFACES:
+        message = (
+            "<span foreground='#d9534f' size='large' weight='bold'>"
+            "⚠️ HIGH RISK WARNING: Authorize ALL Requested Interfaces?"
+            "</span>\n\n"
+            f"{header}\n"
+            f"<span foreground='#d9534f' weight='bold'>{reason_esc}</span>\n\n"
+            "Only accept this device directly on the host if you fully trust its hardware and firmware.\n"
+            "Otherwise, inspect it safely inside the isolated VM first or block and eject it.\n\n"
+            "How would you like to proceed?"
+        )
+        cmd = [
+            "yad",
+            "--warning",
+            "--title=SafeSpaceUSB - High Risk Confirmation (All Interfaces)",
+            f"--text={message}",
+            "--width=660",
+            "--on-top",
+            "--buttons-layout=center",
+            "--button=Block and Eject:1",
+            "--button=Accept All Interfaces on Host:3",
+            "--button=Inspect in VM:0",
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode == 0:
+                return "INSPECT_VM"
+            elif result.returncode == 3:
+                return "ALLOW_FULL"
+            return "EJECT"
+        except Exception as e:
+            print(f"⚠️ Error in high-risk confirmation popup: {e}")
+            return "EJECT"
+
     return "EJECT"
 
 
@@ -465,7 +497,7 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
     Keeps running until the user decides how to proceed after observing the VM window.
 
     When called with `evaluation` (SafeSpaceUSB workflow), returns one of:
-        "ALLOW_FULL"      -> Authorize full category interfaces (including HID, e.g. Keyboard/Headset/Mouse)
+        "ALLOW_FULL"      -> Authorize full category interfaces (including HID, e.g. Keyboard/Headset/Mouse/Other)
         "ALLOW_BASE_ONLY" -> Authorize ONLY non-HID base interfaces (e.g. Mass Storage on a USB stick)
         "EJECT"           -> Do not authorize, eject device
 
@@ -494,7 +526,6 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
                     "--title=SafeSpaceUSB - HID Live Inspection",
                     "--text=" + message,
                     "--width=540",
-                    "--center",
                     "--on-top",
                     "--buttons-layout=center",
                     "--button=Stop Analysis and Eject:1",
@@ -525,7 +556,6 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
         "--title=SafeSpaceUSB - HID Live Inspection in VM",
         f"--text={message}",
         "--width=640",
-        "--center",
         "--on-top",
         "--buttons-layout=center",
         "--button=Stop Analysis and Eject:1",
@@ -533,7 +563,7 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
 
     # Determine which authorization buttons make sense for the chosen category
     can_allow_base = evaluation.has_any_matching_base_interface
-    # A USB-Stick, Webcam, or Microphone should NEVER have its HID interface unlocked,
+    # A USB Stick, Webcam, or Microphone should NEVER have its HID interface unlocked,
     # even after VM inspection; only its non-HID base interfaces may be unlocked.
     can_allow_full_with_hid = (
         len(evaluation.full_allowed_if_nums) > 0
@@ -544,7 +574,10 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
         cmd.append(f"--button=Allow {evaluation.category} Only (NO HID):2")
 
     if can_allow_full_with_hid:
-        cmd.append(f"--button=Allow as {evaluation.category} (incl. HID):0")
+        if evaluation.category == CAT_OTHER_ALL:
+            cmd.append("--button=Allow All Interfaces on Host:0")
+        else:
+            cmd.append(f"--button=Allow as {evaluation.category} (incl. HID):0")
 
     try:
         result = subprocess.run(cmd, capture_output=True, text=True)
@@ -583,7 +616,6 @@ def show_delete_vusb_popup(mount_path):
                 "--title=USBeSafe - USB Device Scanned",
                 "--text=" + message,
                 "--width=400",
-                "--center",
                 "--on-top",
                 "--button=Delete vUSB Image:0",
             ],
@@ -630,7 +662,6 @@ def show_scan_popup(device_info):
                 "--title=SafeSpaceUSB - USB Device Detected",
                 "--text=" + message,
                 "--width=550",
-                "--center",
                 "--on-top",
                 "--button=Scan Device:0",
                 "--button=Don't Scan:1",
@@ -699,7 +730,6 @@ class StatusWindow:
                     "--title=SafeSpaceUSB - Preparing VM Inspection",
                     "--width=500",
                     "--height=150",
-                    "--center",
                     "--no-buttons",
                     "--pulsate",
                     "--auto-close",
@@ -776,7 +806,6 @@ class BadUsbCheckWindow:
             "--progress",
             "--title=SafeSpaceUSB - Security Alert: Keyboard detected!",
             "--width=600",
-            "--center",
             "--on-top",
             "--no-buttons",
             "--markup",
