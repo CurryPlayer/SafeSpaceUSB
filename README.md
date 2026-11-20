@@ -204,7 +204,6 @@ sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host
 - [USBeSafe Seminar Paper](docs/USBeSafe.pdf) — Original seminar paper on VM-based USB isolation
 - [BadUSB Protection Findings](docs/findings/badusb/Bad_usb_protection.md) — Technical notes on `authorized_default`, `drivers_autoprobe`, and `bConfigurationValue`
 - [USB Device Class Findings](docs/findings/badusb/Identify-USB-Device-Type.md) — Interface descriptor logs of real keyboards, mice, headsets, flash drives, and Pi Pico BadUSB
-- [Setup Guide](components/host/safespaceusbd/SETUP.md) — Additional setup details
 
 ---
 

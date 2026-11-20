@@ -15,12 +15,11 @@ import pyudev
 from pyudev import Monitor, Context
 
 import popup
-from vusb import VirtualUSBStick, QMPClient
-from popup import show_delete_vusb_popup, StatusWindow, BadUsbCheckWindow
+from vusb import QMPClient
+from popup import StatusWindow, BadUsbCheckWindow
 import manage_usb_ids
-import check_and_load_bad_usb_config
 import usb_policy
-from usb_policy import PolicyEvaluation, USBInterfaceInfo
+from usb_policy import PolicyEvaluation
 
 # ---------------- CONFIG ----------------
 VM_NAME_PREFIX = "alpine-usb-"
@@ -978,12 +977,6 @@ def kill_vm_and_cleanup_overlay(vm, device: pyudev.Device):
     cleanup_overlay()
     print("[INFO] Done")
     time.sleep(2)
-
-
-def is_bad_usb_protection_active() -> bool:
-    usbesafe_config = check_and_load_bad_usb_config.load_usbesafe_config()
-    is_active: bool = usbesafe_config.get(check_and_load_bad_usb_config.BAD_USB_PROTECTION, 0)
-    return is_active
 
 
 # ============================================================
