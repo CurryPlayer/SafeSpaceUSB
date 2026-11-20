@@ -15,7 +15,7 @@ import pyudev
 from pyudev import Monitor, Context
 
 import popup
-from vusb import QMPClient
+from qmp_client import QMPClient
 from popup import StatusWindow, BadUsbCheckWindow
 import manage_usb_ids
 import usb_policy
@@ -33,8 +33,6 @@ OVERLAY_IMAGE = BASE_IMAGE.parent / "overlay.qcow2"
 
 QMP_SOCKET = "/tmp/securepass_qmp.sock"
 VIRTIO_SOCKET = "/tmp/securepass_virtio.sock"
-
-VUSB_IMMAGE = Path("/tmp/vusb.img")  # temporary vUSB image location
 
 # bad usb check virtio messages
 BAD_USB_CHECK_GREEN = "BAD_USB_CHECK_GREEN"

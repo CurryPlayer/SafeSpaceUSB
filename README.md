@@ -223,23 +223,20 @@ Located in `files/`:
 SafeSpaceUSB/
 ├── components/
 │   ├── host/
-│   │   ├── safespaceusbd/src/
-│   │   │   ├── host_daemon.py          # Main user-space daemon & selective interface enforcer
-│   │   │   ├── usb_policy.py           # Raw sysfs descriptor parser & GoodUSB policy engine
-│   │   │   ├── popup.py                # English YAD GUI dialogs
-│   │   │   ├── manage_usb_ids.py       # usb.ids lookup & policy database
-│   │   │   ├── vusb.py                 # QMP client & legacy vUSB helper
-│   │   │   ├── create_base_image.py    # Alpine Linux base VM installer
-│   │   │   └── edit_base_image.py      # Interactive base VM editor
-│   │   ├── usbesafe-cli/               # Legacy CLI
-│   │   └── usbesafe-gui/               # Legacy GUI stub
-│   ├── guest/
-│   │   ├── usbesafed-vm/src/
-│   │   │   ├── orchestrator.py         # Guest OpenRC daemon & VirtIO handshake
-│   │   │   ├── host_communication.py   # VirtIO serial helper
-│   │   │   └── badusb/bad_usb_check.py # Safe evdev.grab() HID live inspector
-│   │   └── init-script/                # VM provisioning script
-│   └── shared/                         # Shared schemas
+│   │   └── safespaceusbd/src/
+│   │       ├── host_daemon.py          # Main user-space daemon & selective interface enforcer
+│   │       ├── usb_policy.py           # Raw sysfs descriptor parser & GoodUSB policy engine
+│   │       ├── popup.py                # English YAD GUI dialogs
+│   │       ├── manage_usb_ids.py       # usb.ids lookup & policy database
+│   │       ├── qmp_client.py           # QMP client for dynamic USB hotplug into VM
+│   │       ├── create_base_image.py    # Alpine Linux base VM installer
+│   │       └── edit_base_image.py      # Interactive base VM editor
+│   └── guest/
+│       ├── usbesafed-vm/src/
+│       │   ├── orchestrator.py         # Guest OpenRC daemon & VirtIO handshake
+│       │   ├── host_communication.py   # VirtIO serial helper
+│       │   └── badusb/bad_usb_check.py # Safe evdev.grab() HID live inspector
+│       └── init-script/                # VM provisioning script
 ├── docs/                               # Papers & technical findings
 ├── files/                              # usb.ids, whitelist_policies.json, whitelist.txt
 └── images/                             # alpine-base.qcow2 & temporary overlay.qcow2
