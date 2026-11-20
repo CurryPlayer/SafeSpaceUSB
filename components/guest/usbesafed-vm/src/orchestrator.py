@@ -97,13 +97,13 @@ def main():
 
     print_to_screens(f"[+] USB device attached to VM: VID={vid} PID={pid}")
 
-    # Wait briefly (up to 5 seconds) for kernel to bind HID/USB drivers
+    # Wait briefly (up to 5 seconds) for kernel to bind HID driver (do NOT break early on usb-storage for composite devices!)
     device_drivers = set()
     for _ in range(100):
         try:
             refreshed = pyudev.Devices.from_sys_path(context, device_to_scan.sys_path)
             device_drivers = get_device_drivers(refreshed)
-            if "hid-generic" in device_drivers or "usbhid" in device_drivers or "usb-storage" in device_drivers:
+            if "hid-generic" in device_drivers or "usbhid" in device_drivers:
                 break
         except Exception:
             pass

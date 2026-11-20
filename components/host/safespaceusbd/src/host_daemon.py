@@ -323,10 +323,11 @@ def wait_for_virtio(vm, timeout=600):
             raise Exception(f"Socket communication error: {e}")
 
 
-def wait_for_virtio_handshake(vm, vid, pid, status_window, timeout=600):
+def wait_for_virtio_handshake(vm, vid, pid, status_window, usb_device_sys_path=None, timeout=600):
     """
     Keeps a single VirtIO socket connection open during VM boot,
-    hotplugs the USB device upon receiving VM_READY, and waits for HID_INSPECTOR_READY.
+    safely configures and hotplugs the USB device upon receiving VM_READY,
+    and waits for HID_INSPECTOR_READY.
     """
     print("[INFO] Waiting for VM handshake via VirtIO…")
     start_time = time.time()
@@ -363,6 +364,9 @@ def wait_for_virtio_handshake(vm, vid, pid, status_window, timeout=600):
                     print(f"[VM → HOST] {msg}")
                     if msg == "VM_READY":
                         status_window.update("VM ready! Attaching USB device safely...")
+                        if usb_device_sys_path is not None:
+                            if not safe_authorize_device(usb_device_sys_path):
+                                raise Exception("Could not prepare USB device for VM passthrough")
                         attach_usb_host_via_qmp(vid, pid)
                         status_window.update("Waiting for HID Live Inspector inside VM...")
                     else:
@@ -490,7 +494,7 @@ def safe_authorize_device(device_sys_path) -> bool:
     print(f"[INFO] Deactivating driver_autoprobe globally and authorizing device: {device_sys_path}")
     set_usb_autoprobe(False)
     if set_authorize_device(device_sys_path, True):
-        time.sleep(0.3)
+        time.sleep(0.3) # suggested 0.05
     else:
         return False
 
@@ -509,7 +513,7 @@ def safe_authorize_device(device_sys_path) -> bool:
                 f.write("1")
 
         print(f"[INFO] Device {device_sys_path} bConfigurationValue configured (Active Config=1)")
-        time.sleep(0.3)
+        time.sleep(0.3) # suggested 0.05
     except Exception as e:
         print(f"[ERROR] Could not set bConfigurationValue: {e}")
         return False
@@ -851,12 +855,6 @@ def run_vm_hid_inspection(
     kvm_available = os.path.exists("/dev/kvm")
     timeout = 600 if kvm_available else 1200
 
-    # Prepare device for QEMU usbfs passthrough (drivers_autoprobe=0, authorized=1, bConfigurationValue=1)
-    if not safe_authorize_device(usb_device.sys_path):
-        print("[ERROR] Could not prepare USB device for VM passthrough. Ejecting...")
-        eject_usb_device(usb_device.sys_path)
-        return
-
     status_window = StatusWindow(device_info)
     status_window.start()
 
@@ -869,7 +867,10 @@ def run_vm_hid_inspection(
         CURRENT_VM = vm
 
         status_window.update("Waiting for VM to finish booting...")
-        message = wait_for_virtio_handshake(vm, vid, pid, status_window, timeout).strip()
+        # Keep device at authorized=0 while VM boots so BadUSB payload timers do not start early!
+        message = wait_for_virtio_handshake(
+            vm, vid, pid, status_window, usb_device_sys_path=usb_device.sys_path, timeout=timeout
+        ).strip()
         print(f"[INFO] VM Handshake finished with message: {message}")
 
         status_window.update("HID Live Inspection active in VM window...")
