@@ -49,7 +49,7 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
 - **`qmp_client.py`** — Lightweight QEMU Machine Protocol (QMP) client for dynamic USB hotplugging
 - **`create_base_image.py` / `edit_base_image.py`** — Helpers to create and customize the Alpine Linux base VM image
 
-### 2. Guest Components (`components/guest/usbesafed-vm/src/`)
+### 2. Guest Components (`components/guest/safespaceusbd-vm/src/`)
 
 - **`orchestrator.py`** — Guest daemon started via OpenRC
   - Disables TTY echo on `tty1`/`console`
@@ -148,10 +148,10 @@ sudo -E virt-customize -a images/alpine-base.qcow2 \
   --chmod 0755:/usr/local/sbin/securepass-init.sh \
   --run-command '/usr/local/sbin/securepass-init.sh' \
   --mkdir /opt/scanner/badusb \
-  --upload components/guest/usbesafed-vm/src/orchestrator.py:/opt/scanner/orchestrator.py \
-  --upload components/guest/usbesafed-vm/src/badusb/bad_usb_check.py:/opt/scanner/badusb/bad_usb_check.py \
-  --upload components/guest/usbesafed-vm/src/host_communication.py:/opt/scanner/host_communication.py \
-  --upload components/guest/usbesafed-vm/src/orchestrator-vm:/etc/init.d/orchestrator-vm \
+  --upload components/guest/safespaceusbd-vm/src/orchestrator.py:/opt/scanner/orchestrator.py \
+  --upload components/guest/safespaceusbd-vm/src/badusb/bad_usb_check.py:/opt/scanner/badusb/bad_usb_check.py \
+  --upload components/guest/safespaceusbd-vm/src/host_communication.py:/opt/scanner/host_communication.py \
+  --upload components/guest/safespaceusbd-vm/src/orchestrator-vm:/etc/init.d/orchestrator-vm \
   --chmod 0755:/etc/init.d/orchestrator-vm \
   --chmod 0755:/opt/scanner/orchestrator.py \
   --run-command 'rc-update add udev sysinit' \
@@ -168,9 +168,9 @@ export LIBGUESTFS_BACKEND=direct
 sudo rm -f images/overlay.qcow2
 
 sudo -E virt-customize -a images/alpine-base.qcow2 \
-  --upload components/guest/usbesafed-vm/src/badusb/bad_usb_check.py:/opt/scanner/badusb/bad_usb_check.py \
-  --upload components/guest/usbesafed-vm/src/host_communication.py:/opt/scanner/host_communication.py \
-  --upload components/guest/usbesafed-vm/src/orchestrator.py:/opt/scanner/orchestrator.py
+  --upload components/guest/safespaceusbd-vm/src/badusb/bad_usb_check.py:/opt/scanner/badusb/bad_usb_check.py \
+  --upload components/guest/safespaceusbd-vm/src/host_communication.py:/opt/scanner/host_communication.py \
+  --upload components/guest/safespaceusbd-vm/src/orchestrator.py:/opt/scanner/orchestrator.py
 ```
 
 ---
