@@ -1,0 +1,32 @@
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDEs & Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# VM & Disk Images
+images/*
+!images/.gitkeep
+*.qcow2
+*.iso
+*.img
+
+# Logs & Temporary Files
+*.log
+*.pid
