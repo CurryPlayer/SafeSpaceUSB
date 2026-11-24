@@ -19,9 +19,6 @@ fi
 apk update
 apk add --no-cache python3 eudev py3-evdev py3-udev
 
-# Optional: do NOT enable clamd unless you really want it
-# rc-update del clamd default || true
-
 # --------------------------------------------------
 # 2. Disable interactive shell on tty1 (Security: No shell access from VM window)
 # --------------------------------------------------
