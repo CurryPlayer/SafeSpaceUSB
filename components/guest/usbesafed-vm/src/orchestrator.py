@@ -71,7 +71,7 @@ def main():
     print_to_screens(
         "\n"
         "\033[1;36m============================================================\033[0m\n"
-        "\033[1;33m         USBeSafe - VM Booted & Console Secured             \033[0m\n"
+        "\033[1;33m        SafeSpaceUSB - VM Booted & Console Secured          \033[0m\n"
         "\033[1;36m============================================================\033[0m\n"
         " Status : Waiting for Host to attach USB device...\n"
         " Please do NOT press any keys yet.\n"
@@ -92,7 +92,7 @@ def main():
 
     if device_to_scan is None:
         print_to_screens("[ERROR] Timeout waiting for USB device attachment from host.")
-        host_communication.send_to_host("fail,")
+        host_communication.send_to_host("ERROR")
         return
 
     print_to_screens(f"[+] USB device attached to VM: VID={vid} PID={pid}")
@@ -116,7 +116,7 @@ def main():
 
     # If device is not an HID device
     print_to_screens("[INFO] Device has no HID/keyboard drivers loaded.")
-    host_communication.send_to_host("ok,False")
+    host_communication.send_to_host("NO_HID_DRIVER")
     return
 
 
@@ -125,4 +125,4 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         print_to_screens(f"[ERROR] Orchestrator crashed: {e}")
-        host_communication.send_to_host("fail,")
+        host_communication.send_to_host("ERROR")
