@@ -171,7 +171,7 @@ def start_hid_inspector(vid: str, pid: str) -> bool:
     banner = (
         "\n"
         "\033[1;36m============================================================\033[0m\n"
-        "\033[1;32m         USBeSafe - Secure HID Inspection Console          \033[0m\n"
+        "\033[1;32m        SafeSpaceUSB - Secure HID Inspection Console        \033[0m\n"
         "\033[1;36m============================================================\033[0m\n"
         f" Target Device  : VID={vid} PID={pid}\n"
         f" Protection     : Active (Keystrokes are safely intercepted)\n"
@@ -291,7 +291,3 @@ def start_hid_inspector(vid: str, pid: str) -> bool:
 
     return True
 
-
-# Backward compatibility
-def start_red_light_green_light(vid: str, pid: str) -> bool:
-    return start_hid_inspector(vid, pid)
