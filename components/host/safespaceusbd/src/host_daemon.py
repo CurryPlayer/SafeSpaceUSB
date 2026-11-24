@@ -16,7 +16,7 @@ from pyudev import Monitor, Context
 
 import popup
 from qmp_client import QMPClient
-from popup import StatusWindow, BadUsbCheckWindow
+from popup import StatusWindow
 import manage_usb_ids
 import usb_policy
 from usb_policy import PolicyEvaluation
@@ -34,10 +34,6 @@ OVERLAY_IMAGE = BASE_IMAGE.parent / "overlay.qcow2"
 
 QMP_SOCKET = "/tmp/securepass_qmp.sock"
 VIRTIO_SOCKET = "/tmp/securepass_virtio.sock"
-
-# bad usb check virtio messages
-BAD_USB_CHECK_GREEN = "BAD_USB_CHECK_GREEN"
-BAD_USB_CHECK_RED = "BAD_USB_CHECK_RED"
 
 # Global state tracking for graceful cleanup
 CURRENT_VM = None
@@ -421,29 +417,6 @@ def cleanup_overlay():
     if os.path.exists(OVERLAY_IMAGE):
         print("[INFO] Removing overlay:", OVERLAY_IMAGE)
         os.remove(OVERLAY_IMAGE)
-
-
-# ============================================================
-#                       BAD USB CHECK (LEGACY)
-# ============================================================
-
-def bad_usb_check(first_message: str, vm, timeout) -> str:
-    window = BadUsbCheckWindow()
-    window.start()
-
-    try:
-        message = first_message
-        while True:
-            if message is None:
-                message = wait_for_virtio(vm, timeout).strip()
-
-            if message in [BAD_USB_CHECK_GREEN, BAD_USB_CHECK_RED]:
-                window.next()
-                message = None
-            else:
-                return message
-    finally:
-        window.close()
 
 
 # ============================================================
@@ -909,7 +882,25 @@ def run_vm_hid_inspection(
         ).strip()
         print(f"[INFO] VM Handshake finished with message: {message}")
 
-        status_window.update("HID Live Inspection active in VM window...")
+        # Fail-safe handling if the VM reported an error
+        if message == "ERROR":
+            print(f"[ERROR] VM reported an error during device inspection ({message}). Ejecting device...")
+            status_window.update("VM inspection failed! Safely ejecting USB device...")
+            time.sleep(2)
+            status_window.close()
+            kill_vm_and_cleanup_overlay(vm, usb_device)
+            eject_usb_device(usb_device.sys_path)
+            return
+
+        if message == "NO_HID_DRIVER":
+            print("[INFO] VM confirmed that the device did not load any HID/keyboard drivers.")
+            status_window.update("VM confirmed: No HID driver loaded. Waiting for user decision...")
+        elif message == "HID_INSPECTOR_READY":
+            status_window.update("HID Live Inspection active in VM window...")
+        else:
+            print(f"[WARN] Unexpected VirtIO message from VM: '{message}'. Proceeding with caution...")
+            status_window.update(f"VM status: {message}")
+
         time.sleep(0.5)
         status_window.close()
 
