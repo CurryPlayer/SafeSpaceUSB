@@ -286,6 +286,7 @@ def save_device_policy(
     category: str,
     allowed_interface_numbers: list[int],
     claimed_interfaces: list[str],
+    limited_hid: bool = False,
 ) -> bool:
     """
     Saves a device's user-approved category and allowed interface numbers in the policy database,
@@ -306,6 +307,7 @@ def save_device_policy(
         "category": category,
         "allowed_interface_numbers": sorted(list(set(allowed_interface_numbers))),
         "claimed_interfaces": list(claimed_interfaces),
+        "limited_hid": bool(limited_hid),
         "updated_at": int(time.time()),
     }
 

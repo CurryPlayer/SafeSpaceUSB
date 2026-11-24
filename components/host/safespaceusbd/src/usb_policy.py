@@ -294,6 +294,12 @@ class PolicyEvaluation:
     def has_hid(self) -> bool:
         return any(iface.is_hid for iface in self.all_interfaces)
 
+    @property
+    def limited_hid_if_nums(self) -> List[int]:
+        """Interfaces to bind when Limited HID mode (Volume/Mute Only) is selected."""
+        hid_nums = [i.interface_number for i in self.all_interfaces if i.is_hid]
+        return sorted(list(set(self.base_allowed_if_nums + hid_nums)))
+
 
 def evaluate_policy(category: str, interfaces: List[USBInterfaceInfo]) -> PolicyEvaluation:
     """

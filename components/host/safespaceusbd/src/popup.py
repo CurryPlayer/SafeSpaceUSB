@@ -192,11 +192,13 @@ def show_known_device_confirmation_popup(
     saved_cat = _esc(policy_entry.get("category", "Unknown"))
     allowed_nums = policy_entry.get("allowed_interface_numbers", [])
     allowed_str = ", ".join(f"#{n}" for n in allowed_nums) if allowed_nums else "None"
+    is_limited_hid = bool(policy_entry.get("limited_hid", False))
+    limited_badge = " <b>(Limited HID: Volume/Mute Only)</b>" if is_limited_hid else ""
 
     message = (
         "<b>Known USB Device Recognized!</b>\n\n"
         f"{header}\n"
-        f"<b>Saved Device Type:</b> <span foreground='#005cc5' weight='bold'>{saved_cat}</span>\n"
+        f"<b>Saved Device Type:</b> <span foreground='#005cc5' weight='bold'>{saved_cat}</span>{limited_badge}\n"
         f"<b>Interfaces to Authorize:</b> <tt>{_esc(allowed_str)}</tt>\n\n"
         "Does this match the physical device you just connected?"
     )
@@ -333,6 +335,9 @@ def show_policy_action_popup(
         if evaluation.has_any_matching_base_interface:
             cmd.append(f"--button=Allow as {evaluation.category} Only (No HID):2")
 
+        if evaluation.has_hid and evaluation.category == usb_policy.CAT_MICROPHONE:
+            cmd.append("--button=Audio + Limited HID (Volume/Mute Only):4")
+
         if evaluation.has_hid:
             cmd.append("--button=Inspect in VM:0")
 
@@ -342,6 +347,8 @@ def show_policy_action_popup(
                 return "INSPECT_VM"
             elif result.returncode == 2 and evaluation.has_any_matching_base_interface:
                 return "ALLOW_BASE_ONLY"
+            elif result.returncode == 4 and evaluation.has_hid:
+                return "ALLOW_LIMITED_HID"
             return "EJECT"
         except Exception as e:
             print(f"⚠️ Error in discrepancy popup: {e}")
@@ -353,6 +360,8 @@ def show_policy_action_popup(
             "<b>Headset with Additional HID Interface Detected</b>\n\n"
             f"{header}\n"
             f"{reason_esc}\n\n"
+            "<b>Tip (GoodUSB Limited HID):</b> Choose <i>'Audio + Limited HID (Volume/Mute Only)'</i> "
+            "to allow volume and mute buttons while blocking all keyboard letters and shortcuts in user space.\n\n"
             "How would you like to proceed?"
         )
         cmd = [
@@ -360,12 +369,13 @@ def show_policy_action_popup(
             "--question",
             "--title=SafeSpaceUSB - Headset with HID Interface",
             f"--text={message}",
-            "--width=650",
+            "--width=720",
             "--on-top",
             "--buttons-layout=center",
             "--button=Block and Eject:1",
             "--button=Audio Only (Block HID):2",
-            "--button=Allow Directly (Audio + HID):3",
+            "--button=Audio + Limited HID (Volume/Mute Only):4",
+            "--button=Allow Full (Audio + HID):3",
             "--button=Inspect in VM:0",
         ]
         try:
@@ -376,6 +386,8 @@ def show_policy_action_popup(
                 return "ALLOW_BASE_ONLY"
             elif result.returncode == 3:
                 return "ALLOW_FULL"
+            elif result.returncode == 4:
+                return "ALLOW_LIMITED_HID"
             return "EJECT"
         except Exception as e:
             print(f"⚠️ Error in headset popup: {e}")
@@ -573,6 +585,15 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
     if can_allow_base:
         cmd.append(f"--button=Allow {evaluation.category} Only (NO HID):2")
 
+    can_allow_limited_hid = evaluation.has_hid and evaluation.category in (
+        usb_policy.CAT_HEADSET,
+        usb_policy.CAT_MICROPHONE,
+        usb_policy.CAT_KEYBOARD,
+        CAT_OTHER_ALL,
+    )
+    if can_allow_limited_hid:
+        cmd.append("--button=Allow with Limited HID (Volume/Mute Only):4")
+
     if can_allow_full_with_hid:
         if evaluation.category == CAT_OTHER_ALL:
             cmd.append("--button=Allow All Interfaces on Host:0")
@@ -587,6 +608,9 @@ def show_hid_inspection_popup(device_info: dict, evaluation: Optional[PolicyEval
         elif result.returncode == 2 and can_allow_base:
             print("[INFO] User approved base category interfaces ONLY (HID remains blocked).")
             return "ALLOW_BASE_ONLY"
+        elif result.returncode == 4 and can_allow_limited_hid:
+            print("[INFO] User approved device with Limited HID (Volume/Mute Only) after VM inspection.")
+            return "ALLOW_LIMITED_HID"
         else:
             print("[INFO] User chose to eject device after VM inspection.")
             return "EJECT"

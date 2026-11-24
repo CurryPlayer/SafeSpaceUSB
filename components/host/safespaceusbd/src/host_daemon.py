@@ -20,6 +20,7 @@ from popup import StatusWindow, BadUsbCheckWindow
 import manage_usb_ids
 import usb_policy
 from usb_policy import PolicyEvaluation
+import limited_hid
 
 # ---------------- CONFIG ----------------
 VM_NAME_PREFIX = "alpine-usb-"
@@ -518,7 +519,12 @@ def safe_authorize_device(device_sys_path) -> bool:
     return True
 
 
-def authorize_selected_interfaces(device: pyudev.Device, allowed_if_nums: List[int]) -> bool:
+def authorize_selected_interfaces(
+    device: pyudev.Device,
+    allowed_if_nums: List[int],
+    enable_limited_hid: bool = False,
+    device_info: Optional[dict] = None,
+) -> bool:
     """
     GoodUSB-style user-space interface enforcer:
     1. Safely authorizes the parent USB device with drivers_autoprobe=0 and bConfigurationValue=1.
@@ -526,6 +532,8 @@ def authorize_selected_interfaces(device: pyudev.Device, allowed_if_nums: List[i
        to <interface>/authorized (preventing the kernel from ever binding a driver like usbhid).
     3. Explicitly authorizes ('1' -> <interface>/authorized) and probes (/sys/bus/usb/drivers_probe)
        ONLY the interface numbers listed in `allowed_if_nums`.
+    4. If `enable_limited_hid` is True, starts the User-Space Limited HID Filter (EVIOCGRAB + uinput)
+       so only Volume Up, Volume Down, and Mute keys are permitted while all other keys are blocked and logged.
     """
     probing_path = "/sys/bus/usb/drivers_probe"
     sys_dir = Path(device.sys_path)
@@ -626,6 +634,11 @@ def authorize_selected_interfaces(device: pyudev.Device, allowed_if_nums: List[i
                 print(f"[ERROR] Could not probe allowed interface {if_dir.name}: {e}")
 
     print("-" * 60 + "\n")
+
+    if enable_limited_hid and probed_count > 0:
+        print(f"[LIMITED-HID] Activating User-Space Limited HID Filter for {dev_name} (Volume/Mute Only)...")
+        limited_hid.start_limited_hid_for_device(device.sys_path, device_info or {})
+
     return probed_count > 0
 
 
@@ -745,11 +758,20 @@ def handle_add_usb():
             saved_allowed_nums = policy_entry.get("allowed_interface_numbers", [])
 
             if saved_claimed == claimed_codes:
-                print(f"[INFO] Device found in Policy DB (Category: {saved_category}). Asking user for confirmation...")
+                saved_limited_hid = bool(policy_entry.get("limited_hid", False))
+                print(
+                    f"[INFO] Device found in Policy DB (Category: {saved_category}, "
+                    f"Limited HID: {saved_limited_hid}). Asking user for confirmation..."
+                )
                 decision = popup.show_known_device_confirmation_popup(device_info, policy_entry, interfaces)
 
                 if decision == "ALLOW":
-                    authorize_selected_interfaces(device, saved_allowed_nums)
+                    authorize_selected_interfaces(
+                        device,
+                        saved_allowed_nums,
+                        enable_limited_hid=saved_limited_hid,
+                        device_info=device_info,
+                    )
                     print("[OK] Known device authorized with saved interface policy.")
                     continue
                 elif decision == "INSPECT_VM":
@@ -820,6 +842,23 @@ def handle_add_usb():
                     selected_category,
                     evaluation.full_allowed_if_nums,
                     claimed_codes,
+                    limited_hid=False,
+                )
+        elif action == "ALLOW_LIMITED_HID":
+            allowed_nums = evaluation.limited_hid_if_nums
+            if authorize_selected_interfaces(
+                device,
+                allowed_nums,
+                enable_limited_hid=True,
+                device_info=device_info,
+            ):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    selected_category,
+                    allowed_nums,
+                    claimed_codes,
+                    limited_hid=True,
                 )
         elif action == "INSPECT_VM":
             run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
@@ -912,8 +951,30 @@ def run_vm_hid_inspection(
                     evaluation.category,
                     allowed_nums,
                     claimed_codes,
+                    limited_hid=False,
                 )
                 print(f"[OK] Device available on host as {evaluation.category} (HID blocked).")
+        elif vm_decision == "ALLOW_LIMITED_HID" and evaluation is not None:
+            allowed_nums = evaluation.limited_hid_if_nums
+            print(
+                f"[INFO] User approved {evaluation.category} with User-Space Limited HID "
+                f"(Interfaces: {allowed_nums}, Volume/Mute Only)."
+            )
+            if authorize_selected_interfaces(
+                usb_device,
+                allowed_nums,
+                enable_limited_hid=True,
+                device_info=device_info,
+            ):
+                manage_usb_ids.save_device_policy(
+                    device_hash,
+                    device_info,
+                    evaluation.category,
+                    allowed_nums,
+                    claimed_codes,
+                    limited_hid=True,
+                )
+                print(f"[OK] Device available on host as {evaluation.category} with Limited HID filter active.")
         else:
             print("[INFO] User declined device or closed inspection. Ejecting USB device...")
             eject_usb_device(usb_device.sys_path)
@@ -995,6 +1056,12 @@ def restore_system_state():
     print("\n" + "=" * 60)
     print("[CLEANUP] Restoring host system state...")
     print("=" * 60)
+
+    # 0. Stop any active User-Space Limited HID filter sessions (releases EVIOCGRAB & destroys uinput devices)
+    try:
+        limited_hid.stop_all_limited_hid()
+    except Exception as e:
+        print(f"[CLEANUP] Error stopping Limited HID sessions: {e}")
 
     # 1. Stop active VM if any is still running
     if CURRENT_VM is not None and CURRENT_VM.poll() is None:
