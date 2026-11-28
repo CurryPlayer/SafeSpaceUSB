@@ -45,7 +45,7 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
   - Known-device confirmation and interface-anomaly/spoofing warning dialogs
 - **`manage_usb_ids.py`** — `usb.ids` lookup & policy database manager
   - Resolves human-readable vendor/product names via `files/usb.ids`
-  - Manages device hashes and saved interface/Limited-HID policies in `files/whitelist_policies.json` (and `files/whitelist.txt`)
+  - Manages device hashes and saved interface/Limited-HID policies in `files/whitelist_policies.json`
 - **`qmp_client.py`** — Lightweight QEMU Machine Protocol (QMP) client for dynamic USB hotplugging
 - **`create_base_image.py` / `edit_base_image.py`** — Helpers to create and customize the Alpine Linux base VM image
 
@@ -219,7 +219,6 @@ Located in `files/`:
 
 - **`whitelist_policies.json`** — Structured GoodUSB device policy database (stores device hash, category, claimed interfaces, allowed interface numbers, and `limited_hid` flag)
 - **`limited_hid_blocked.log`** — Security audit log of permitted volume/mute keys and blocked unauthorized keystrokes/combinations from devices running in Limited HID mode
-- **`whitelist.txt`** — Legacy hash whitelist (kept synchronized)
 - **`usb.ids`** — Local USB vendor/product ID database (auto-updated every 7 days)
 
 ---

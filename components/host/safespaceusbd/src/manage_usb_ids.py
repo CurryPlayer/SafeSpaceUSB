@@ -15,8 +15,6 @@ PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "../../../../"))
 FILES_DIR = os.path.join(PROJECT_ROOT, "files")
 # define the full path to the usb.ids file
 USB_IDS_FILEPATH = os.path.join(FILES_DIR, "usb.ids")
-# define the full path to the whitelist.txt file
-WHITELIST_FILEPATH = os.path.join(FILES_DIR, "whitelist.txt")
 # define the full path to the structured policy database (GoodUSB device policies)
 POLICY_DB_FILEPATH = os.path.join(FILES_DIR, "whitelist_policies.json")
 
@@ -207,8 +205,8 @@ def get_hashed_device_attributes(device) -> str:
     return device_hash
 
 
-def create_whitelist_file() -> bool:
-    # Ensure the target directory exists
+def ensure_files_dir() -> bool:
+    """Ensures that the files/ directory exists."""
     if not os.path.exists(FILES_DIR):
         print(f"[Setup] Directory '{FILES_DIR}' does not exist. Creating it...")
         try:
@@ -216,51 +214,12 @@ def create_whitelist_file() -> bool:
         except OSError as e:
             print(f"[Error] Could not create directory '{FILES_DIR}': {e}")
             return False
-
-    # check if the target file exists
-    if not os.path.exists(WHITELIST_FILEPATH):
-        print(f"[Setup] Local file '{WHITELIST_FILEPATH}' not found. Creating it...")
-        with open(WHITELIST_FILEPATH, "a") as f:
-            pass
-
     return True
-
-
-def is_device_whitelisted(device_hash: str) -> bool:
-    create_whitelist_file()
-
-    try:
-        with open(WHITELIST_FILEPATH, 'r') as f:
-            for line in f:
-                if line.strip() == device_hash:
-                    return True
-        return False
-    except IOError as e:
-        print(f"[Error] Error while reading from the whitelist: {e}")
-        return False
-
-
-def add_to_whitelist_file(device_hash: str):
-    if not device_hash:
-        return False
-
-    if is_device_whitelisted(device_hash):
-        print(f"[Info] Device with hash {device_hash} is already present on whitelist")
-        return False
-
-    try:
-        with open(WHITELIST_FILEPATH, 'a') as f:
-            f.write(device_hash + '\n')
-        print(f"[Info] Device with hash {device_hash} was added to the whitelist")
-        return True
-    except IOError as e:
-        print(f"[Error] Error while writing to the whitelist: {e}")
-        return False
 
 
 def load_policy_db() -> dict:
     """Loads the GoodUSB-style device policy database from files/whitelist_policies.json."""
-    create_whitelist_file()
+    ensure_files_dir()
     if not os.path.exists(POLICY_DB_FILEPATH):
         return {}
     try:
@@ -289,13 +248,12 @@ def save_device_policy(
     limited_hid: bool = False,
 ) -> bool:
     """
-    Saves a device's user-approved category and allowed interface numbers in the policy database,
-    and also records its hash in whitelist.txt.
+    Saves a device's user-approved category and allowed interface numbers in the policy database.
     """
     if not device_hash:
         return False
 
-    create_whitelist_file()
+    ensure_files_dir()
     db = load_policy_db()
 
     db[device_hash] = {
@@ -314,7 +272,6 @@ def save_device_policy(
     try:
         with open(POLICY_DB_FILEPATH, "w", encoding="utf-8") as f:
             json.dump(db, f, indent=2, ensure_ascii=False)
-        add_to_whitelist_file(device_hash)
         print(
             f"[Info] Saved device policy for {device_hash} "
             f"(Category: {category}, Allowed Interfaces: {allowed_interface_numbers})"
@@ -326,7 +283,7 @@ def save_device_policy(
 
 
 def remove_device_policy(device_hash: str) -> bool:
-    """Removes a device from the policy database and whitelist.txt."""
+    """Removes a device from the policy database."""
     if not device_hash:
         return False
 
@@ -338,16 +295,6 @@ def remove_device_policy(device_hash: str) -> bool:
                 json.dump(db, f, indent=2, ensure_ascii=False)
         except Exception as e:
             print(f"[WARN] Could not update policy DB: {e}")
-
-    if os.path.exists(WHITELIST_FILEPATH):
-        try:
-            with open(WHITELIST_FILEPATH, "r", encoding="utf-8") as f:
-                lines = [line.strip() for line in f if line.strip() and line.strip() != device_hash]
-            with open(WHITELIST_FILEPATH, "w", encoding="utf-8") as f:
-                for line in lines:
-                    f.write(line + "\n")
-        except Exception as e:
-            print(f"[WARN] Could not update whitelist.txt: {e}")
 
     return True
 
