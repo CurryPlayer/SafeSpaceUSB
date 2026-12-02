@@ -2,15 +2,13 @@
 create_base_image.py
 --------------------
 This script checks whether the base VM image already exists. If not, it automatically
-downloads the Alpine image, creates the base-vm.qcow2 file, and stores it under
-securepass/images. Used only for initial setup or re-creation of the base image.
+downloads the Alpine ISO, creates the alpine-base.qcow2 file, and stores it under
+images/. Used only for initial setup or re-creation of the base image.
 """
 
 
 #!/usr/bin/env python3
 import subprocess
-import os
-import sys
 from pathlib import Path
 import urllib.request
 
@@ -21,7 +19,6 @@ BASE_DIR = BASE_DIR.resolve()
 BASE_IMAGE = BASE_DIR / "alpine-base.qcow2"
 ISO_PATH   = BASE_DIR / "alpine.iso"
 
-# Beispiel-URL – kannst du anpassen
 ALPINE_ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-standard-3.22.2-x86_64.iso"
 
 def download_iso():

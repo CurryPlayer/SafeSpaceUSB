@@ -23,8 +23,6 @@ from usb_policy import PolicyEvaluation
 import limited_hid
 
 # ---------------- CONFIG ----------------
-VM_NAME_PREFIX = "alpine-usb-"
-
 # Base image location (always correct regardless of where script is run)
 SCRIPT_DIR = Path(__file__).resolve().parent
 BASE_IMAGE = (SCRIPT_DIR / ".." / ".." / ".." / ".." / "images" / "alpine-base.qcow2").resolve()
@@ -37,7 +35,6 @@ VIRTIO_SOCKET = "/tmp/securepass_virtio.sock"
 
 # Global state tracking for graceful cleanup
 CURRENT_VM = None
-UDISKS2_WAS_DISABLED = False
 _CLEANUP_DONE = False
 
 
@@ -51,8 +48,6 @@ def check_system_deps():
     tools = {
         "qemu-system-x86_64": "qemu-system-x86",
         "qemu-img": "qemu-utils",
-        "wget": "wget",
-        "virsh": "virsh",
         "yad": "yad",
     }
 
@@ -64,10 +59,10 @@ def check_system_deps():
         print("SafeSpaceUSB startup check:\n")
         print(f"Missing system packages detected: {missing}\n")
         print("To install on Fedora, run:")
-        print("  sudo dnf install -y qemu-system-x86-core qemu-img libvirt-client qemu-kvm wget curl yad\n")
+        print("  sudo dnf install -y qemu-system-x86-core qemu-img qemu-kvm yad\n")
         print("To install on Debian/Ubuntu, run:")
         print("  sudo apt-get update")
-        print("  sudo apt-get install -y qemu-system-x86 qemu-utils libvirt-clients qemu-kvm wget curl yad\n")
+        print("  sudo apt-get install -y qemu-system-x86 qemu-utils qemu-kvm yad\n")
         print("Then re-run the daemon.\n")
         return False
 
@@ -75,45 +70,8 @@ def check_system_deps():
 
 
 # ============================================================
-#                      Disable Auto-Mount
+#                   USB DEFAULT AUTHORIZATION
 # ============================================================
-
-def disable_udisks2_service():
-    """
-    Masks and stops udisks2.service to disable auto-mount.
-    """
-    global UDISKS2_WAS_DISABLED
-    return  # kept disabled so authorized mass-storage interfaces can be used normally on the host
-    mask_command = ["systemctl", "mask", "udisks2.service"]
-    try:
-        subprocess.run(mask_command, check=True, capture_output=True, text=True)
-        print("✅ udisks2 successfully masked.")
-    except subprocess.CalledProcessError as e:
-        print(f"❌ Error when trying to mask udisks2. Code {e.returncode}: {e.stderr.strip()}")
-        return False
-
-    stop_command = ["systemctl", "stop", "udisks2.service"]
-    try:
-        subprocess.run(stop_command, check=True, capture_output=True, text=True)
-        print("✅ udisks2 sucessfully stopped.")
-        UDISKS2_WAS_DISABLED = True
-        return True
-    except subprocess.CalledProcessError as e:
-        print(f"❌ Error when trying to stop udisks2. Code {e.returncode}: {e.stderr.strip()}")
-        return False
-
-
-def restore_udisks2_service():
-    """
-    Unmasks and starts udisks2.service.
-    """
-    print("[CLEANUP] Restoring udisks2 service...")
-    try:
-        subprocess.run(["systemctl", "unmask", "udisks2.service"], check=True, capture_output=True, text=True)
-        subprocess.run(["systemctl", "start", "udisks2.service"], check=True, capture_output=True, text=True)
-        print("✅ udisks2 successfully unmasked and started.")
-    except Exception as e:
-        print(f"❌ Error restoring udisks2: {e}")
 
 
 def set_usb_default_authorization(enable: bool):
@@ -182,6 +140,16 @@ def set_usb_default_authorization(enable: bool):
 # ============================================================
 
 def create_overlay():
+    """
+    Creates a single ephemeral qcow2 copy-on-write overlay backed by alpine-base.qcow2.
+
+    Why this overlay is intentionally kept (even though the VM is only used for HID inspection):
+    1. Stability: kill_vm() terminates QEMU abruptly without a clean guest poweroff. Booting
+       directly on alpine-base.qcow2 would risk corrupting the base image filesystem.
+    2. Security / Isolation: A passed-through BadUSB or composite USB device could otherwise
+       persistently modify or compromise the guest image. Using a disposable overlay ensures
+       alpine-base.qcow2 remains untouched and every inspection starts from a clean state.
+    """
     print("[INFO] Creating overlay…")
 
     if os.path.exists(OVERLAY_IMAGE):
@@ -979,16 +947,6 @@ def run_vm_hid_inspection(
         eject_usb_device(usb_device.sys_path)
 
 
-def run_prod_scan(vid, pid, status_window, usb_device, device_hash: str, device_info: dict = None):
-    """
-    Backward-compatible entry point for VM HID live inspection.
-    """
-    if status_window:
-        status_window.close()
-    info = device_info or {"vid": vid, "pid": pid, "vendor_name": "USB", "product_name": "Device"}
-    run_vm_hid_inspection(vid, pid, usb_device, device_hash, info, evaluation=None)
-
-
 def eject_usb_device(device_path):
     """
     De-authorizes and ejects a USB device from the host system.
@@ -1075,20 +1033,13 @@ def restore_system_state():
     except Exception as e:
         print(f"[CLEANUP] Error restoring authorized_default: {e}")
 
-    # 4. Restore udisks2 if it was disabled during daemon run
-    if UDISKS2_WAS_DISABLED:
-        try:
-            restore_udisks2_service()
-        except Exception as e:
-            print(f"[CLEANUP] Error restoring udisks2 service: {e}")
-
-    # 5. Clean up overlay image
+    # 4. Clean up overlay image
     try:
         cleanup_overlay()
     except Exception:
         pass
 
-    # 6. Clean up temporary sockets
+    # 5. Clean up temporary sockets
     for s in (QMP_SOCKET, VIRTIO_SOCKET):
         try:
             if os.path.exists(s):
@@ -1137,7 +1088,6 @@ def main():
         # Disable 'authorized_default' values on all usb bus systems and disable drivers_autoprobe
         set_usb_default_authorization(False)
         set_usb_autoprobe(False)
-        disable_udisks2_service()
         handle_add_usb()
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user (KeyboardInterrupt).")

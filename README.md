@@ -77,13 +77,13 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
 
 #### On Fedora:
 ```bash
-sudo dnf install -y qemu-system-x86-core qemu-img qemu-kvm libvirt-client yad guestfs-tools
+sudo dnf install -y qemu-system-x86-core qemu-img qemu-kvm yad guestfs-tools
 ```
 
 #### On Debian / Ubuntu:
 ```bash
 sudo apt-get update
-sudo apt-get install -y qemu-system-x86 qemu-utils libvirt-clients qemu-kvm wget curl yad guestfs-tools
+sudo apt-get install -y qemu-system-x86 qemu-utils qemu-kvm yad guestfs-tools
 ```
 
 ### 2. Python Virtual Environment (Host)
@@ -239,7 +239,7 @@ SafeSpaceUSB/
 │   │       ├── create_base_image.py    # Alpine Linux base VM installer
 │   │       └── edit_base_image.py      # Interactive base VM editor
 │   └── guest/
-│       ├── usbesafed-vm/src/
+│       ├── safespaceusbd-vm/src/
 │       │   ├── orchestrator.py         # Guest OpenRC daemon & VirtIO handshake
 │       │   ├── host_communication.py   # VirtIO serial helper
 │       │   └── badusb/bad_usb_check.py # Safe evdev.grab() HID live inspector
