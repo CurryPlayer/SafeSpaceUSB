@@ -18,7 +18,7 @@ QMP_SOCKET = "/tmp/securepass_qmp.sock"
 
 def run_vm_dev():
     if not BASE_IMAGE.exists():
-        print("[ERROR] Basisimage nicht gefunden:", BASE_IMAGE)
+        print("[ERROR] Base image not found:", BASE_IMAGE)
         sys.exit(1)
 
     # Check if KVM is available
@@ -35,8 +35,8 @@ def run_vm_dev():
         "-drive", f"file={BASE_IMAGE},format=qcow2",
         "-net", "nic",
         "-net", "user",
-        #"-vnc", ":1",            # VNC auf Port 5901
-        #"-display", "sdl",       # GUI Fenstern
+        #"-vnc", ":1",            # VNC on port 5901
+        #"-display", "sdl",       # GUI window
 
         "-nographic",
         "-serial", "mon:stdio",
@@ -54,7 +54,7 @@ def run_vm_dev():
     else:
         print("[WARNING] KVM not available, using software emulation (slower)")
 
-    print("[INFO] Starte Entwicklungs-VM…")
+    print("[INFO] Starting development VM...")
     print(" ".join(qemu_cmd))
 
     subprocess.run(qemu_cmd)

@@ -22,23 +22,23 @@ ISO_PATH   = BASE_DIR / "alpine.iso"
 ALPINE_ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-standard-3.22.2-x86_64.iso"
 
 def download_iso():
-    print("[INFO] Lade Alpine ISO herunter…")
+    print("[INFO] Downloading Alpine ISO...")
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     urllib.request.urlretrieve(ALPINE_ISO_URL, ISO_PATH)
-    print("[INFO] ISO gespeichert unter:", ISO_PATH)
+    print("[INFO] ISO saved to:", ISO_PATH)
 
 def create_qcow():
-    print("[INFO] Erstelle neues qcow2 Image…")
+    print("[INFO] Creating new qcow2 image...")
     subprocess.run([
         "qemu-img", "create",
         "-f", "qcow2",
         str(BASE_IMAGE),
         "4G"
     ], check=True)
-    print("[INFO] qcow2 erstellt:", BASE_IMAGE)
+    print("[INFO] qcow2 image created:", BASE_IMAGE)
 
 def start_installation_vm():
-    print("[INFO] Starte VM zur Installation…")
+    print("[INFO] Starting installation VM...")
     cmd = [
         "qemu-system-x86_64",
         "-enable-kvm",
@@ -51,15 +51,15 @@ def start_installation_vm():
         "-net", "user",
         "-display", "gtk",
     ]
-    print("[INFO] VM mit Installations-ISO gestartet.")
+    print("[INFO] VM started with installation ISO.")
     subprocess.run(cmd)
 
 def main():
     if BASE_IMAGE.exists():
-        print("[INFO] Basisimage existiert bereits:", BASE_IMAGE)
+        print("[INFO] Base image already exists:", BASE_IMAGE)
         return
 
-    print("[INFO] Basisimage nicht gefunden – erstelle neues.")
+    print("[INFO] Base image not found – creating a new one.")
 
     if not ISO_PATH.exists():
         download_iso()
@@ -67,9 +67,9 @@ def main():
     create_qcow()
     start_installation_vm()
 
-    print("\n[INFO] Setup abgeschlossen.")
-    print("[INFO] Nach der Installation bitte VM herunterfahren.")
-    print("[INFO] Danach ist das Basisimage bereit.")
+    print("\n[INFO] Setup complete.")
+    print("[INFO] Please power off the VM after installation finishes.")
+    print("[INFO] The base image will then be ready.")
 
 if __name__ == "__main__":
     main()
