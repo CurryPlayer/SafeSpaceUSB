@@ -21,6 +21,7 @@ import manage_usb_ids
 import usb_policy
 from usb_policy import PolicyEvaluation
 import limited_hid
+import usbc_display_guard
 
 # ---------------- CONFIG ----------------
 # Base image location (always correct regardless of where script is run)
@@ -1033,6 +1034,12 @@ def restore_system_state():
     except Exception as e:
         print(f"[CLEANUP] Error restoring authorized_default: {e}")
 
+    # 3b. Restore blocked USB-C / DisplayPort video connectors back to automatic detection
+    try:
+        usbc_display_guard.restore_usbc_display_state()
+    except Exception as e:
+        print(f"[CLEANUP] Error restoring USB-C display connectors: {e}")
+
     # 4. Clean up overlay image
     try:
         cleanup_overlay()
@@ -1088,6 +1095,8 @@ def main():
         # Disable 'authorized_default' values on all usb bus systems and disable drivers_autoprobe
         set_usb_default_authorization(False)
         set_usb_autoprobe(False)
+        # Block video output on newly attached USB-C / DisplayPort displays
+        usbc_display_guard.enable_usbc_display_block()
         handle_add_usb()
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user (KeyboardInterrupt).")
