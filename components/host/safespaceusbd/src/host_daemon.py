@@ -1034,11 +1034,11 @@ def restore_system_state():
     except Exception as e:
         print(f"[CLEANUP] Error restoring authorized_default: {e}")
 
-    # 3b. Restore blocked USB-C / DisplayPort video connectors back to automatic detection
-    try:
-        usbc_display_guard.restore_usbc_display_state()
-    except Exception as e:
-        print(f"[CLEANUP] Error restoring USB-C display connectors: {e}")
+    # 3b. Restore blocked USB-C / DisplayPort video connectors back to automatic detection (remove comment to execute)
+    # try:
+    #     usbc_display_guard.restore_usbc_display_state()
+    # except Exception as e:
+    #     print(f"[CLEANUP] Error restoring USB-C display connectors: {e}")
 
     # 4. Clean up overlay image
     try:
@@ -1095,8 +1095,10 @@ def main():
         # Disable 'authorized_default' values on all usb bus systems and disable drivers_autoprobe
         set_usb_default_authorization(False)
         set_usb_autoprobe(False)
-        # Block video output on newly attached USB-C / DisplayPort displays
-        usbc_display_guard.enable_usbc_display_block()
+
+        # Block video output on newly attached USB-C / DisplayPort displays (remove comment to execute)
+        # usbc_display_guard.enable_usbc_display_block()
+
         handle_add_usb()
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user (KeyboardInterrupt).")
