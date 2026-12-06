@@ -87,7 +87,7 @@ def _format_device_header_markup(device_info: dict, interfaces: Optional[List[US
 
 
 # ============================================================
-#       1. GOODUSB DEVICE CATEGORY SELECTION DIALOG
+#       1. DEVICE CATEGORY SELECTION DIALOG
 # ============================================================
 
 def show_device_selection_popup(
@@ -136,7 +136,7 @@ def show_device_selection_popup(
         "yad",
         "--list",
         "--radiolist",
-        "--title=SafeSpaceUSB - Device Selection (GoodUSB Principle)",
+        "--title=SafeSpaceUSB - Device Selection",
         f"--text={message}",
         "--width=900",
         "--height=700",
@@ -171,7 +171,7 @@ def show_device_selection_popup(
 
 
 # ============================================================
-#       2. KNOWN DEVICE CONFIRMATION DIALOG (GOODUSB)
+#       2. KNOWN DEVICE CONFIRMATION DIALOG
 # ============================================================
 
 def show_known_device_confirmation_popup(
@@ -180,7 +180,7 @@ def show_known_device_confirmation_popup(
     interfaces: List[USBInterfaceInfo],
 ) -> str:
     """
-    GoodUSB-style confirmation dialog when a previously registered device is reconnected
+    Confirmation dialog when a previously registered device is reconnected
     and its claimed interfaces match the stored policy.
 
     Returns:
@@ -360,7 +360,7 @@ def show_policy_action_popup(
             "<b>Headset with Additional HID Interface Detected</b>\n\n"
             f"{header}\n"
             f"{reason_esc}\n\n"
-            "<b>Tip (GoodUSB Limited HID):</b> Choose <i>'Audio + Limited HID (Volume/Mute Only)'</i> "
+            "<b>Tip (Limited HID):</b> Choose <i>'Audio + Limited HID (Volume/Mute Only)'</i> "
             "to allow volume and mute buttons while blocking all keyboard letters and shortcuts in user space.\n\n"
             "How would you like to proceed?"
         )

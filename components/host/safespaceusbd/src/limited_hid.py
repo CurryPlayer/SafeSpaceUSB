@@ -62,7 +62,7 @@ KEY_VOLUMEDOWN = 114
 KEY_VOLUMEUP = 115
 KEY_MICMUTE = 248
 
-# Strictly allowed keys in Limited HID mode (GoodUSB Section 4.4: Volume Up, Volume Down, Mute)
+# Strictly allowed keys in Limited HID mode
 ALLOWED_LIMITED_HID_KEYS: Dict[int, str] = {
     KEY_MUTE: "KEY_MUTE",
     KEY_VOLUMEDOWN: "KEY_VOLUMEDOWN",

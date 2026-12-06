@@ -468,7 +468,7 @@ def authorize_selected_interfaces(
     device_info: Optional[dict] = None,
 ) -> bool:
     """
-    GoodUSB-style user-space interface enforcer:
+    User-space interface enforcer:
     1. Safely authorizes the parent USB device with drivers_autoprobe=0 and bConfigurationValue=1.
     2. Locks down all disallowed USB interfaces by unbinding any driver and writing '0'
        to <interface>/authorized (preventing the kernel from ever binding a driver like usbhid).
@@ -619,7 +619,7 @@ def handle_add_usb():
     """
     Listens to ADD udev events for USB devices, reads raw USB interface descriptors
     from sysfs while authorized=0 (no drivers loaded), and runs the SafeSpaceUSB
-    GoodUSB-style policy & VM HID inspection workflow.
+    policy & VM HID inspection workflow.
     """
     context: Context = pyudev.Context()
     monitor: Monitor = pyudev.Monitor.from_netlink(context)
@@ -692,7 +692,7 @@ def handle_add_usb():
         policy_entry = manage_usb_ids.get_device_policy(device_hash)
 
         # ------------------------------------------------------------
-        # 1. KNOWN DEVICE WORKFLOW (GoodUSB Confirmation & Anomaly Check)
+        # 1. KNOWN DEVICE WORKFLOW
         # ------------------------------------------------------------
         if policy_entry is not None:
             saved_claimed = policy_entry.get("claimed_interfaces", [])
@@ -739,7 +739,7 @@ def handle_add_usb():
                     continue
 
         # ------------------------------------------------------------
-        # 2. NEW DEVICE WORKFLOW: Always show GoodUSB Category Selection first
+        # 2. NEW DEVICE WORKFLOW: Always show Category Selection first
         # ------------------------------------------------------------
         selected_category = popup.show_device_selection_popup(device_info, interfaces)
         if selected_category is None:
@@ -1082,7 +1082,7 @@ def setup_signal_handlers():
 # ============================================================
 
 def main():
-    print("=== SafeSpaceUSB Daemon (User-Space GoodUSB & VM HID Inspector) ===")
+    print("=== SafeSpaceUSB Daemon & VM HID Inspector ===")
 
     # Setup cleanup hooks on exit and signals (SIGINT, SIGTERM, etc.)
     setup_signal_handlers()

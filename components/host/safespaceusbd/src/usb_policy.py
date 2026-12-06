@@ -2,7 +2,7 @@
 """
 usb_policy.py
 -------------
-User-space USB descriptor parser and GoodUSB-style policy engine for SafeSpaceUSB.
+User-space USB descriptor parser and policy engine for SafeSpaceUSB.
 
 Reads raw binary USB descriptors directly from sysfs (/sys/bus/usb/devices/<dev>/descriptors)
 while the device is still unauthorized (authorized=0) and before any kernel interface driver
@@ -267,7 +267,7 @@ def parse_device_descriptors(device_sys_path: str) -> List[USBInterfaceInfo]:
 
 
 # ============================================================
-#                   GOODUSB POLICY ENGINE
+#                   POLICY ENGINE
 # ============================================================
 
 @dataclass

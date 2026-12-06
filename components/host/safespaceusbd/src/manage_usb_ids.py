@@ -15,7 +15,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "../../../../"))
 FILES_DIR = os.path.join(PROJECT_ROOT, "files")
 # define the full path to the usb.ids file
 USB_IDS_FILEPATH = os.path.join(FILES_DIR, "usb.ids")
-# define the full path to the structured policy database (GoodUSB device policies)
+# define the full path to the structured policy database
 POLICY_DB_FILEPATH = os.path.join(FILES_DIR, "whitelist_policies.json")
 
 USB_IDS_URL = "http://www.linux-usb.org/usb.ids.gz"
@@ -218,7 +218,7 @@ def ensure_files_dir() -> bool:
 
 
 def load_policy_db() -> dict:
-    """Loads the GoodUSB-style device policy database from files/whitelist_policies.json."""
+    """Loads the device policy database from files/whitelist_policies.json."""
     ensure_files_dir()
     if not os.path.exists(POLICY_DB_FILEPATH):
         return {}
