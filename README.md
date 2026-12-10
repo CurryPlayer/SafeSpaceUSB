@@ -7,7 +7,7 @@
 (All claimed USB interfaces are parsed directly from raw `sysfs` descriptors while `authorized = 0` and before any kernel driver is loaded)
 ---
 
-## 🔒 Overview
+## Overview
 
 BadUSB attacks abuse the trust-by-default nature of the USB protocol by embedding malicious firmware in USB devices (e.g., a USB flash drive, USB-headset or any other USB capable device that secretly registers an HID keyboard interface to inject malicious keystrokes).
 
@@ -25,7 +25,7 @@ While **GoodUSB (2015)** required Linux kernel modifications (`khubd` patches, c
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
 SafeSpaceUSB consists of host-side user-space components and an isolated guest VM environment:
 
@@ -69,7 +69,7 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
 
 ---
 
-## 📋 Requirements
+## Requirements
 
 - **Operating System**: Linux — primarily targeting **Ubuntu 26.04 LTS** (tested with Linux Kernel 7.0) and also verified on **Fedora 45**; minimum requirement is **Linux Kernel 4.4+** (for per-interface `authorized` support and `/dev/uinput`)
 - **Virtualization**: QEMU / KVM support (`/dev/kvm`)
@@ -78,7 +78,7 @@ SafeSpaceUSB consists of host-side user-space components and an isolated guest V
 
 ---
 
-## 🚀 Quick Start & Installation
+## Quick Start & Installation
 
 ### 1. Install System Dependencies
 
@@ -104,7 +104,7 @@ pip install pyudev requests
 
 ---
 
-## 🏗️ Step-by-Step: Setting up the Alpine VM Image
+## Step-by-Step: Setting up the Alpine VM Image
 
 The base VM image (`images/alpine-base.qcow2`) needs to be set up once:
 
@@ -182,7 +182,7 @@ sudo -E virt-customize -a images/alpine-base.qcow2 \
 
 ---
 
-## 🎮 Usage & Workflow
+## Usage & Workflow
 
 ### 1. Start the Daemon
 
@@ -213,7 +213,7 @@ sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host
 
 ---
 
-## 📸 Screenshots
+## Visualisation and Demo
 
 ### Selective Per-Interface Enforcement (Composite BadUSB Example)
 **Without SafeSpaceUSB** (all interfaces of the Raspberry Pi Pico BadUSB bind automatically, including `usbhid`):
@@ -226,7 +226,7 @@ sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host
 
 ---
 
-## 🔧 Configuration & Data Files
+## Configuration & Data Files
 
 Located in `files/`:
 
@@ -236,7 +236,7 @@ Located in `files/`:
 
 ---
 
-## 📁 Directory Structure
+## Directory Structure
 
 ```
 SafeSpaceUSB/
@@ -260,12 +260,12 @@ SafeSpaceUSB/
 │       └── init-script/                # VM provisioning script
 ├── docs/                               # Pictures for documentation
 ├── files/                              # usb.ids, whitelist_policies.json, limited_hid_blocked.log (ignored by version control)
-└── images/                             # downloaded alpine.iso & alpine-base.qcow2 images (ignored by version control)
+└── images/                             # downloaded alpine.iso & alpine-base.qcow2 images (both ignored by version control)
 ```
 
 ---
 
-## 🤖 AI Assistance Disclosure
+## AI Assistance Disclosure
 
 This project was developed with the assistance of artificial intelligence tools to support research, design exploration, debugging, and documentation drafting. The following AI models were consulted during the development process:
 
@@ -278,6 +278,6 @@ This project was developed with the assistance of artificial intelligence tools 
 
 ---
 
-## ⚠️ Disclaimer
+## Disclaimer
 
 This software is provided as-is for educational and research purposes. While SafeSpaceUSB provides strong user-space protection against common BadUSB attacks by enforcing least-privilege USB interface binding, user-space HID keystroke filtering, and VM isolation, no security solution is 100% effective. Always exercise caution when connecting unknown USB devices to your system.
