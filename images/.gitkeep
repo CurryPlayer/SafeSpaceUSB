@@ -1,0 +1,7 @@
+# SafeSpaceUSB - VM & Disk Images
+#
+# This directory serves as a local storage location for virtual hard disk and ISO images.
+#
+# Files in this directory (ignored by Git):
+# - alpine.iso        : Alpine Linux installation ISO (downloaded via create_base_image.py)
+# - alpine-base.qcow2 : The configured QEMU base image for the inspection VM
