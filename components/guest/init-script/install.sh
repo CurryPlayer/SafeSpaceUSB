@@ -8,9 +8,9 @@ echo "[*] Base VM initialization started"
 # --------------------------------------------------
 echo "[*] Installing required packages..."
 
-# Enable Alpine community repository (v3.22)
+# Enable Alpine community repository (v3.24)
 APK_REPO_FILE="/etc/apk/repositories"
-COMMUNITY_REPO="http://dl-cdn.alpinelinux.org/alpine/v3.22/community"
+COMMUNITY_REPO="http://dl-cdn.alpinelinux.org/alpine/v3.24/community"
 
 if grep -qE "^\s*#\s*${COMMUNITY_REPO}$" "$APK_REPO_FILE"; then
     sed -i "s|^\s*#\s*${COMMUNITY_REPO}$|${COMMUNITY_REPO}|" "$APK_REPO_FILE"

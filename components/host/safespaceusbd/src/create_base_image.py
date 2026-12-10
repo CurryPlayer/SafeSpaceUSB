@@ -19,7 +19,7 @@ BASE_DIR = BASE_DIR.resolve()
 BASE_IMAGE = BASE_DIR / "alpine-base.qcow2"
 ISO_PATH   = BASE_DIR / "alpine.iso"
 
-ALPINE_ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-standard-3.22.2-x86_64.iso"
+ALPINE_ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-standard-3.24.4-x86_64.iso"
 
 def download_iso():
     print("[INFO] Downloading Alpine ISO...")
