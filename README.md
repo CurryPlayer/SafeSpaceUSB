@@ -224,6 +224,22 @@ sudo -E DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY .venv/bin/python components/host
 
 ![Only USB Storage Driver Loaded](docs/pictures/Only_USB_Storage_Loaded.png)
 
+### User-Space Limited HID Audit Log (Example)
+Example illustrating how `files/limited_hid_blocked.log` records exclusive grabs, permitted media keys forwarded via `/dev/uinput`, and blocked unauthorized keystrokes/shortcuts:
+
+```text
+[2026-12-09 20:15:25.689] [LIMITED-HID] Exclusively grabbed /dev/input/event23 for Jabra_EVOLVE_LINK (0b0e:0308 @ 3-2) (Permitted keys: KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_MICMUTE)
+[2026-12-09 20:16:07.554] [LIMITED-HID] [ALLOWED] Jabra_EVOLVE_LINK (0b0e:0308 @ 3-2): Forwarded permitted key 'KEY_VOLUMEUP' (code=115)
+[2026-12-09 20:16:11.226] [LIMITED-HID] [ALLOWED] Jabra_EVOLVE_LINK (0b0e:0308 @ 3-2): Forwarded permitted key 'KEY_VOLUMEDOWN' (code=114)
+[2026-12-28 16:35:28.427] [LIMITED-HID] Exclusively grabbed /dev/input/event22 for SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2) (Permitted keys: KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_MICMUTE)
+[2026-12-28 16:35:32.350] [LIMITED-HID] [BLOCKED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Blocked unauthorized keystroke 'A' (code=30)
+[2026-12-28 16:35:40.540] [LIMITED-HID] [BLOCKED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Blocked unauthorized keystroke 'F5' (code=63)
+[2026-12-28 16:35:53.448] [LIMITED-HID] [ALLOWED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Forwarded permitted key 'KEY_MUTE' (code=113)
+[2026-12-28 16:36:00.274] [LIMITED-HID] [ALLOWED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Forwarded permitted key 'KEY_VOLUMEDOWN' (code=114)
+[2026-12-28 16:36:00.778] [LIMITED-HID] [ALLOWED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Forwarded permitted key 'KEY_VOLUMEUP' (code=115)
+[2026-12-28 16:36:16.485] [LIMITED-HID] [BLOCKED] SHARK ZONE K30 Illuminated Gaming Keyboard (1ea7:2007 @ 3-2): Blocked unauthorized key combination '[CTRL + C]' (code=46)
+```
+
 ---
 
 ## Configuration & Data Files
