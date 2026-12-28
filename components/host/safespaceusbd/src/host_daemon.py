@@ -549,6 +549,7 @@ def authorize_selected_interfaces(
 
     # PASS 2: Authorize and trigger drivers_probe ONLY for allowed interfaces
     probed_count = 0
+    probed_hid_dirs: List[Path] = []
     for if_dir in interface_dirs:
         try:
             if_num = int((if_dir / "bInterfaceNumber").read_text().strip(), 16)
@@ -568,6 +569,8 @@ def authorize_selected_interfaces(
                 with open(probing_path, "w") as f:
                     f.write(if_dir.name)
                 probed_count += 1
+                if if_cls == usb_policy.USB_CLASS_HID:
+                    probed_hid_dirs.append(if_dir)
                 bound_driver = (if_dir / "driver").resolve().name if (if_dir / "driver").exists() else "probed"
                 print(
                     f"  ✅ [ALLOWED] Interface #{if_num} ({if_dir.name}, Class 0x{if_cls:02x}) -> Driver={bound_driver}"
@@ -579,7 +582,35 @@ def authorize_selected_interfaces(
 
     if enable_limited_hid and probed_count > 0:
         print(f"[LIMITED-HID] Activating User-Space Limited HID Filter for {dev_name} (Volume/Mute Only)...")
-        limited_hid.start_limited_hid_for_device(device.sys_path, device_info or {})
+        filter_started = False
+        try:
+            filter_started = limited_hid.start_limited_hid_for_device(device.sys_path, device_info or {})
+        except Exception as e:
+            print(f"[LIMITED-HID] [ERROR] Exception while starting Limited HID filter for {dev_name}: {e}")
+            filter_started = False
+
+        if not filter_started:
+            print(
+                f"[SECURITY] [ERROR] Limited HID filter failed to start for {dev_name}! "
+                "Fail-safe rollback: revoking HID interface(s) and de-authorizing device."
+            )
+            for hid_dir in probed_hid_dirs:
+                driver_link = hid_dir / "driver"
+                if driver_link.exists():
+                    try:
+                        with open(driver_link / "unbind", "w") as f:
+                            f.write(hid_dir.name)
+                    except Exception as e:
+                        print(f"[WARN] Could not unbind HID driver from {hid_dir.name}: {e}")
+                hid_auth_file = hid_dir / "authorized"
+                if hid_auth_file.exists():
+                    try:
+                        hid_auth_file.write_text("0")
+                    except Exception as e:
+                        print(f"[WARN] Could not set authorized=0 on {hid_dir.name}: {e}")
+
+            set_authorize_device(device.sys_path, False)
+            return False
 
     return probed_count > 0
 
@@ -708,13 +739,15 @@ def handle_add_usb():
                 decision = popup.show_known_device_confirmation_popup(device_info, policy_entry, interfaces)
 
                 if decision == "ALLOW":
-                    authorize_selected_interfaces(
+                    if authorize_selected_interfaces(
                         device,
                         saved_allowed_nums,
                         enable_limited_hid=saved_limited_hid,
                         device_info=device_info,
-                    )
-                    print("[OK] Known device authorized with saved interface policy.")
+                    ):
+                        print("[OK] Known device authorized with saved interface policy.")
+                    else:
+                        print("[ERROR] Failed to safely authorize known device; device remains de-authorized.")
                     continue
                 elif decision == "INSPECT_VM":
                     evaluation = usb_policy.evaluate_policy(saved_category, interfaces)
@@ -802,6 +835,8 @@ def handle_add_usb():
                     claimed_codes,
                     limited_hid=True,
                 )
+            else:
+                print("[ERROR] Limited HID filter failed to start; device de-authorized fail-safe.")
         elif action == "INSPECT_VM":
             run_vm_hid_inspection(vid, pid, device, device_hash, device_info, evaluation)
         else:
@@ -935,6 +970,8 @@ def run_vm_hid_inspection(
                     limited_hid=True,
                 )
                 print(f"[OK] Device available on host as {evaluation.category} with Limited HID filter active.")
+            else:
+                print("[ERROR] Limited HID filter failed to start; device de-authorized fail-safe.")
         else:
             print("[INFO] User declined device or closed inspection. Ejecting USB device...")
             eject_usb_device(usb_device.sys_path)

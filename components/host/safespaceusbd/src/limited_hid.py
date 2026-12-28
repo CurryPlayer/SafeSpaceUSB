@@ -254,6 +254,7 @@ class LimitedHIDSession:
             return False
 
         for node in event_nodes:
+            fd: Optional[int] = None
             try:
                 fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
                 fcntl.ioctl(fd, EVIOCGRAB, 1)
@@ -264,14 +265,28 @@ class LimitedHIDSession:
                 )
             except Exception as e:
                 print(f"[LIMITED-HID] [ERROR] Failed to grab {node}: {e}")
+                if fd is not None and fd not in self.grabbed_fds:
+                    try:
+                        os.close(fd)
+                    except Exception:
+                        pass
+                # Fail-closed: if any event node cannot be exclusively grabbed, release all grabs and abort
+                self._cleanup()
+                return False
 
         if not self.grabbed_fds:
             return False
 
         self.uinput_fd = self._create_uinput_proxy()
 
-        self.thread = threading.Thread(target=self._filter_loop, daemon=True)
-        self.thread.start()
+        try:
+            self.thread = threading.Thread(target=self._filter_loop, daemon=True)
+            self.thread.start()
+        except Exception as e:
+            print(f"[LIMITED-HID] [ERROR] Failed to start filter thread for {self.dev_label}: {e}")
+            self._cleanup()
+            return False
+
         return True
 
     def _filter_loop(self):
@@ -406,9 +421,16 @@ def start_limited_hid_for_device(device_sys_path: str, device_info: dict) -> boo
             _ACTIVE_SESSIONS.pop(device_sys_path).stop()
 
         session = LimitedHIDSession(device_sys_path=device_sys_path, device_info=device_info)
-        if session.start():
-            _ACTIVE_SESSIONS[device_sys_path] = session
-            return True
+        try:
+            if session.start():
+                _ACTIVE_SESSIONS[device_sys_path] = session
+                return True
+        except Exception as e:
+            print(f"[LIMITED-HID] [ERROR] Unexpected error starting Limited HID for {device_sys_path}: {e}")
+            try:
+                session.stop()
+            except Exception:
+                pass
         return False
 
 
